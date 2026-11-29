@@ -1,0 +1,17 @@
+# Render blueprint: Render dashboard -> New -> Blueprint -> pick this repo.
+# You get https://<name>.onrender.com, and can add your own domain under Settings -> Custom Domains.
+services:
+  - type: web
+    name: retrivio
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: APP_PASSWORD        # password people type to open the app
+        sync: false
+      - key: POSTGREST_URL       # your PostgREST / Supabase REST URL, e.g. https://xxxx.supabase.co/rest/v1
+        sync: false
+      - key: SUPABASE_SECRET_KEY # Supabase secret key (sb_secret_...), stays on the server
+        sync: false
+      - key: POSTGREST_HEADERS   # optional secret headers as JSON, e.g. {"apikey":"..."}
+        sync: false
