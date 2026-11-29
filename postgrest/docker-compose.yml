@@ -1,0 +1,18 @@
+# PostgREST in front of YOUR existing PostgreSQL database.
+# 1. Run setup-roles.sql once on your database (edit the schema name and password first).
+# 2. Copy .env.example to .env and fill in your connection details.
+# 3. docker compose up -d      -> PostgREST on http://localhost:3000
+#    Then in Retrivio (server running): PostgREST tab -> http://localhost:8080/pg
+services:
+  postgrest:
+    image: postgrest/postgrest:v12.2.3
+    restart: unless-stopped
+    environment:
+      PGRST_DB_URI: ${PGRST_DB_URI}
+      PGRST_DB_SCHEMAS: ${PGRST_DB_SCHEMAS:-api}
+      PGRST_DB_ANON_ROLE: ${PGRST_DB_ANON_ROLE:-web_anon}
+      PGRST_JWT_SECRET: ${PGRST_JWT_SECRET:-}
+    ports:
+      - "3000:3000"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # lets the container reach a database on this machine

@@ -1,0 +1,361 @@
+/* ============ RETRIVIO CORE (no UI/DOM dependencies; reusable framework core) ============ */
+const Core = (() => {
+  const DT = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/;
+
+  function parseCSV(t) {
+    if (typeof t !== "string") throw Error("CSV input must be a string");
+    t = t.replace(/^\uFEFF/, ""); // strip UTF-8 BOM if present
+    const R = [];
+    let r = [], f = "", q = 0;
+    for (let i = 0; i < t.length; i++) {
+      const c = t[i];
+      if (q) {
+        if (c === '"') {
+          if (t[i + 1] === '"') { f += '"'; i++; }
+          else q = 0;
+        } else f += c;
+      } else if (c === '"') q = 1;
+      else if (c === ",") { r.push(f); f = ""; }
+      else if (c === "\n" || c === "\r") {
+        if (c === "\r" && t[i + 1] === "\n") i++;
+        r.push(f); R.push(r); r = []; f = "";
+      } else f += c;
+    }
+    if (f !== "" || r.length) { r.push(f); R.push(r); }
+    return R.filter(x => x.length > 1 || x[0] !== "");
+  }
+
+  const val = v =>
+    v == null || String(v).trim() === ""
+      ? null
+      : /^-?\d+(\.\d+)?$/.test(String(v).trim())
+        ? +String(v).trim()
+        : v;
+
+  const colsOf = a => [...new Set(a.flatMap(o => Object.keys(o || {})))];
+
+  function rowsToDataset(rows) {
+    if (!Array.isArray(rows) || !rows.length) {
+      throw Error("No records found in dataset");
+    }
+    const cleanRows = rows.filter(x => x && typeof x === "object" && !Array.isArray(x));
+    if (!cleanRows.length) throw Error("Dataset rows must be objects");
+    return { cols: colsOf(cleanRows), rows: cleanRows };
+  }
+
+  function parseData(t) {
+    t = String(t || "").trim();
+    if (!t) throw Error("Empty input data");
+    if (/^[\[{]/.test(t)) {
+      let a = JSON.parse(t);
+      if (!Array.isArray(a)) a = Object.values(a).find(Array.isArray);
+      return rowsToDataset(a);
+    }
+    const R = parseCSV(t);
+    if (R.length < 2) throw Error("Need a header row and at least one data row");
+    const h = R[0].map(x => String(x).trim());
+    const rows = R.slice(1).map(x =>
+      Object.fromEntries(h.map((c, i) => [c, val(x[i])]))
+    );
+    return { cols: h, rows };
+  }
+
+  /**
+   * Parses an Excel ArrayBuffer / Uint8Array / binary string using SheetJS (XLSX).
+   * Load SheetJS (xlsx.full.min.js) before calling parseExcel in browser/script environments.
+   */
+  function parseExcel(input, opts = {}) {
+    const XLSX = typeof globalThis !== "undefined" ? globalThis.XLSX : undefined;
+    if (!XLSX || !XLSX.read || !XLSX.utils) {
+      throw Error("Excel parser (SheetJS / XLSX) is not loaded. Include xlsx library to read .xlsx/.xls files.");
+    }
+    const isTypedOrBuf = input instanceof ArrayBuffer || ArrayBuffer.isView(input);
+    const wb = XLSX.read(input, {
+      type: isTypedOrBuf ? "array" : "binary",
+      cellDates: false
+    });
+    const sheetNames = wb.SheetNames || [];
+    if (!sheetNames.length) throw Error("Excel workbook has no sheets");
+    const sheetName = opts.sheetName && sheetNames.includes(opts.sheetName)
+      ? opts.sheetName
+      : sheetNames[0];
+    const ws = wb.Sheets[sheetName];
+    const rawRows = XLSX.utils.sheet_to_json(ws, { defval: null });
+    const dataset = rowsToDataset(rawRows);
+    return { ...dataset, sheetName, sheetNames };
+  }
+
+  const dig = (o, p) =>
+    p ? String(p).split(".").filter(Boolean).reduce((a, k) => (a != null ? a[k] : undefined), o) : o;
+
+  function withQuery(urlStr, extraParams) {
+    if (!extraParams || typeof extraParams !== "object") return urlStr;
+    const u = new URL(urlStr);
+    Object.entries(extraParams).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && String(v) !== "") {
+        u.searchParams.set(k, String(v));
+      }
+    });
+    return u.toString();
+  }
+
+  async function get(url, headers) {
+    let r;
+    try {
+      r = await fetch(url, headers ? { headers } : undefined);
+    } catch (e) {
+      throw Error("Cannot reach " + url + ". Check if the server is running and CORS is enabled.");
+    }
+    if (!r.ok) {
+      let detail = "";
+      try {
+        const txt = await r.text();
+        if (txt) detail = " - " + txt.slice(0, 180);
+      } catch (_) {}
+      throw Error("HTTP " + r.status + " from " + url + detail);
+    }
+    return r.json();
+  }
+
+  function buildPostgrestFilter(f) {
+    if (!f || !f.col || f.val === undefined || f.val === null || String(f.val).trim() === "") {
+      return "";
+    }
+    const rawVal = String(f.val).trim();
+    const op = f.op || "eq";
+    if (op === "ilike") {
+      return `&${encodeURIComponent(f.col)}=ilike.*${encodeURIComponent(rawVal)}*`;
+    }
+    const allowedOps = new Set(["eq", "neq", "gt", "gte", "lt", "lte", "like", "ilike"]);
+    const safeOp = allowedOps.has(op) ? op : "eq";
+    return `&${encodeURIComponent(f.col)}=${safeOp}.${encodeURIComponent(rawVal)}`;
+  }
+
+  const adapters = {
+    postgrest: {
+      async discover(base, headers) {
+        const cleanBase = String(base || "").trim().replace(/\/+$/, "");
+        if (!cleanBase) throw Error("PostgREST base URL is required");
+        const j = await get(cleanBase + "/", {
+          Accept: "application/openapi+json",
+          ...(headers || {})
+        });
+        const d = j.definitions || (j.components && j.components.schemas) || {};
+        const t = Object.keys(d)
+          .map(n => ({
+            table: n,
+            cols: Object.keys((d[n] && d[n].properties) || {})
+          }))
+          .filter(x => x.cols.length);
+        if (!t.length) throw Error("Connected, but no tables/views are exposed in the schema");
+        return t;
+      },
+      url(s, cols, f, limit, offset = 0) {
+        const b = String(s.cfg.base || "").trim().replace(/\/+$/, "");
+        const sel = (cols && cols.length ? cols : s.cols || ["*"])
+          .map(c => encodeURIComponent(c))
+          .join(",");
+        let u = `${b}/${encodeURIComponent(s.cfg.table)}?select=${sel}${buildPostgrestFilter(f)}`;
+        if (limit != null && limit !== "") u += `&limit=${encodeURIComponent(limit)}`;
+        if (offset) u += `&offset=${encodeURIComponent(offset)}`;
+        return u;
+      },
+      fetch(s, cols, f, limit, offset = 0) {
+        return get(this.url(s, cols, f, limit, offset), s.cfg.headers);
+      }
+    },
+
+    rest: {
+      buildUrl(cfg) {
+        return withQuery(cfg.url, cfg.params);
+      },
+      async discover(c) {
+        if (!c || !c.url) throw Error("REST endpoint URL is required");
+        const j = await get(this.buildUrl(c), c.headers);
+        const a = c.path ? dig(j, c.path) : (Array.isArray(j) ? j : Object.values(j || {}).find(Array.isArray));
+        if (!Array.isArray(a) || !a.length) {
+          throw Error("Response is not a non-empty array. Specify the array path (e.g. data.items).");
+        }
+        return rowsToDataset(a);
+      },
+      async fetch(s, cols, f, limit, offset = 0) {
+        const j = await get(this.buildUrl(s.cfg), s.cfg.headers);
+        const a = s.cfg.path ? dig(j, s.cfg.path) : (Array.isArray(j) ? j : Object.values(j || {}).find(Array.isArray));
+        if (!Array.isArray(a)) throw Error("REST response did not resolve to an array");
+        const filtered = a.filter(r => clientFilter(r, f));
+        const start = Math.max(0, Number(offset) || 0);
+        const sliced = limit != null && limit !== "" ? filtered.slice(start, start + Number(limit)) : filtered.slice(start);
+        return sliced.map(r => pick(r, cols && cols.length ? cols : colsOf(sliced)));
+      }
+    },
+
+    file: {
+      async fetch(s, cols, f, limit, offset = 0) {
+        const baseRows = Array.isArray(s.rows) ? s.rows : [];
+        const filtered = baseRows.filter(r => clientFilter(r, f));
+        const start = Math.max(0, Number(offset) || 0);
+        const sliced = limit != null && limit !== "" ? filtered.slice(start, start + Number(limit)) : filtered.slice(start);
+        return sliced.map(r => pick(r, cols && cols.length ? cols : colsOf(sliced)));
+      }
+    }
+  };
+
+  const pick = (r, cols) =>
+    Object.fromEntries(cols.map(c => [c, r[c] === undefined ? null : r[c]]));
+
+  function clientFilter(r, f) {
+    if (!f || !f.col || f.val === undefined || f.val === null || String(f.val).trim() === "") {
+      return true;
+    }
+    const v = r[f.col];
+    const target = String(f.val).trim();
+    const op = f.op || "eq";
+    const numV = Number(v);
+    const numT = Number(target);
+    const bothNumeric = v !== null && v !== "" && !Number.isNaN(numV) && !Number.isNaN(numT);
+
+    if (op === "eq") return bothNumeric ? numV === numT : String(v ?? "") === target;
+    if (op === "neq") return bothNumeric ? numV !== numT : String(v ?? "") !== target;
+    if (op === "gt") return bothNumeric ? numV > numT : String(v ?? "") > target;
+    if (op === "gte") return bothNumeric ? numV >= numT : String(v ?? "") >= target;
+    if (op === "lt") return bothNumeric ? numV < numT : String(v ?? "") < target;
+    if (op === "lte") return bothNumeric ? numV <= numT : String(v ?? "") <= target;
+    return String(v ?? "").toLowerCase().includes(target.toLowerCase());
+  }
+
+  function transform(rows, tf) {
+    let rs = (rows || []).map(r => ({ ...r }));
+    if (tf && tf.trim) {
+      rs.forEach(r => {
+        for (const k in r) {
+          if (typeof r[k] === "string") {
+            r[k] = r[k].trim();
+            if (/name/i.test(k)) {
+              r[k] = r[k].toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
+            }
+          }
+        }
+      });
+    }
+    if (tf && tf.date) {
+      rs.forEach(r => {
+        for (const k in r) {
+          const m = typeof r[k] === "string" && r[k].match(DT);
+          if (m) r[k] = `${m[3]}-${m[1].padStart(2, "0")}-${m[2].padStart(2, "0")}`;
+        }
+      });
+    }
+    if (tf && tf.fill) {
+      rs.forEach(r => {
+        for (const k in r) {
+          if (r[k] == null || r[k] === "") {
+            r[k] = k === "status" ? "pending" : "N/A";
+          }
+        }
+      });
+    }
+    if (tf && tf.dedupe) {
+      const seen = new Set();
+      rs = rs.filter(r => {
+        const key = JSON.stringify(r);
+        return seen.has(key) ? false : (seen.add(key), true);
+      });
+    }
+    return rs;
+  }
+
+  function quality(rows) {
+    let n = 0, w = 0, d = 0, u = 0;
+    const seen = new Set();
+    (rows || []).forEach(r => {
+      const key = JSON.stringify(r);
+      seen.has(key) ? u++ : seen.add(key);
+      for (const c in r) {
+        const v = r[c];
+        if (v == null || v === "") n++;
+        else if (typeof v === "string") {
+          if (v !== v.trim()) w++;
+          if (DT.test(v)) d++;
+        }
+      }
+    });
+    return { n, w, d, u };
+  }
+
+  function join(A, B, l, r, type = "inner", opts = {}) {
+    const leftRows = A || [];
+    const rightRows = B || [];
+    const prefixCollisions = Boolean(opts.prefixCollisions);
+    const leftPrefix = opts.leftPrefix || "a_";
+    const rightPrefix = opts.rightPrefix || "b_";
+
+    const colsA = colsOf(leftRows);
+    const colsB = colsOf(rightRows);
+    const overlap = new Set(colsA.filter(c => colsB.includes(c) && c !== l && c !== r));
+
+    const mapRight = y => {
+      if (!prefixCollisions || !overlap.size) return { ...y };
+      const out = {};
+      for (const k of Object.keys(y)) {
+        out[overlap.has(k) ? rightPrefix + k : k] = y[k];
+      }
+      return out;
+    };
+
+    const mapLeft = x => {
+      if (!prefixCollisions || !overlap.size) return { ...x };
+      const out = {};
+      for (const k of Object.keys(x)) {
+        out[overlap.has(k) ? leftPrefix + k : k] = x[k];
+      }
+      return out;
+    };
+
+    const L = [];
+    let ua = 0;
+    leftRows.forEach(x => {
+      const matches = rightRows.filter(y => String(y[r]) === String(x[l]));
+      if (matches.length) {
+        matches.forEach(y => L.push({ ...mapLeft(x), ...mapRight(y) }));
+      } else {
+        ua++;
+        if (type === "left") L.push({ ...mapLeft(x) });
+      }
+    });
+
+    const ub = rightRows.filter(y => !leftRows.some(x => String(x[l]) === String(y[r]))).length;
+    const outCols = colsOf(L);
+    return {
+      rows: L.map(x => Object.fromEntries(outCols.map(c => [c, x[c] === undefined ? null : x[c]]))),
+      cols: outCols,
+      ua,
+      ub
+    };
+  }
+
+  const toCSV = (rows, cols) => {
+    const useCols = cols && cols.length ? cols : colsOf(rows || []);
+    const q = v =>
+      v == null
+        ? ""
+        : /[",\n\r]/.test(String(v))
+          ? '"' + String(v).replace(/"/g, '""') + '"'
+          : String(v);
+    return [
+      useCols.map(q).join(","),
+      ...(rows || []).map(x => useCols.map(c => q(x[c])).join(","))
+    ].join("\n");
+  };
+
+  return {
+    parseData,
+    parseCSV,
+    parseExcel,
+    adapters,
+    transform,
+    quality,
+    join,
+    toCSV,
+    clientFilter
+  };
+})();

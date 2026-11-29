@@ -1,0 +1,124 @@
+/* ============ UI ============ */
+const S={step:0,sources:[],sel:[],cols:{},flt:{},limit:50,raw:{},err:{},tf:{trim:1,date:1,dedupe:1,fill:1},maps:{},join:"inner",saved:[],view:"flow",tab:"postgrest",done:0,pendingFile:null,busy:0};
+const STEPS=["Sources","Request","Preview","Mapping","Cleaning","Integration","Export"];
+const $=s=>document.querySelector(s),sr=id=>S.sources.find(x=>x.id==id),v=id=>{const e=$("#"+id);return e?e.value.trim():""};
+/* Escape anything that comes from data or the user before it goes into HTML */
+const esc=x=>String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const js=x=>esc(JSON.stringify(String(x)));/* safe string literal inside an onclick="" attribute */
+let toastT;const toast=(m,ms)=>{const t=$("#toast");t.textContent=m;t.className="on";clearTimeout(toastT);toastT=setTimeout(()=>t.className="",ms||Math.max(2400,Math.min(7000,m.length*45)))};
+const LS={get(k,d){try{return JSON.parse(localStorage.getItem(k)||"null")??d}catch(e){return d}},set(k,x){try{localStorage.setItem(k,JSON.stringify(x))}catch(e){}}};
+S.sources=LS.get("retrivio_sources",[]);S.saved=LS.get("retrivio_saved",[]);
+/* Drop sample sources (and configs using them) left over from the old demo */
+{const demo=s=>/^file_sample_/.test(s.id);if(S.sources.some(demo)){S.sources=S.sources.filter(s=>!demo(s));S.saved=S.saved.filter(c=>!(c.sel||[]).some(id=>/^file_sample_/.test(id)));try{localStorage.setItem("retrivio_sources",JSON.stringify(S.sources));localStorage.setItem("retrivio_saved",JSON.stringify(S.saved))}catch(e){}}}
+const persist=()=>{LS.set("retrivio_sources",S.sources);LS.set("retrivio_saved",S.saved)};
+/* Served by the Express server: use its same-origin /pg proxy. Opened as a file: talk to PostgREST directly. */
+const PG_DEFAULT=location.protocol.startsWith("http")?location.origin+"/pg":"http://localhost:3000";
+const TYPE={postgrest:"PostgREST",rest:"REST API",file:"File"};
+const tf=id=>Core.transform(S.raw[id],S.tf);
+const got=()=>S.sel.length>=2&&S.sel.every(i=>S.raw[i]);
+const colsOk=()=>S.sel.every(x=>S.cols[x]&&S.cols[x].length);
+const reqOf=id=>{const s=sr(id);return s.type=="postgrest"?"GET "+Core.adapters.postgrest.url(s,S.cols[id],S.flt[id],S.limit):s.type=="rest"?"GET "+Core.adapters.rest.buildUrl(s.cfg)+"   (filtered inside Retrivio)":"File: "+s.name+"   (read in the browser)"};
+function tbl(rows,cols,fx){rows=rows||[];cols=cols||Object.keys(rows[0]||{});if(!rows.length)return `<p class="hint">No rows.</p>`;return `<div class="ov"><table><tr>${cols.map(c=>`<th>${esc(c)}</th>`).join("")}</tr>${rows.map((r,i)=>`<tr>${cols.map(c=>r[c]==null||r[c]===""?`<td class="nl">null</td>`:`<td class="${fx&&fx(i,c,r[c])?"fx":""}">${esc(typeof r[c]=="object"?JSON.stringify(r[c]):r[c])}</td>`).join("")}</tr>`).join("")}</table></div>`}
+const canGo=i=>i==0||(S.sel.length>=2&&(i==1||(colsOk()&&(i==2||got()))));
+function go(i){if(!canGo(i))return;S.view="flow";S.step=i;S.done=Math.max(S.done,i);draw();scrollTo(0,0)}
+const REASON=["Select at least two data sources.","Choose at least one field per source.","Retrieve the data from every source to continue."];
+function chrome(){$("#sv").textContent=S.view=="saved"?"← Back to workflow":`★ Saved configs (${S.saved.length})`;
+ $("#stp").innerHTML=S.view=="saved"?"":STEPS.map((t,i)=>`<button class="st ${S.step==i?"on":i<S.done?"done":""}" ${canGo(i)?"":"disabled"} onclick="go(${i})"><small>${i<S.done&&S.step!=i?"✓ Done":"Step "+(i+1)}</small><b>${t}</b></button>`).join("");
+ if(S.view=="saved"){$("#foot").innerHTML="";return}
+ const i=S.step,dis=(i==0&&S.sel.length<2)||(i==1&&!colsOk())||(i==2&&!got());
+ $("#foot").innerHTML=`<button class="btn g" ${i?`onclick="go(${i-1})"`:"disabled"}>← Back</button><span>${dis?REASON[i]:"Step "+(i+1)+" of 7 · "+STEPS[i]}</span>${i<6?`<button class="btn" ${dis?"disabled":""} onclick="go(${i+1})">Continue →</button>`:"<span></span>"}`}
+
+/* ---------- Step 1: sources ---------- */
+function addForm(){const T=S.tab,tabs=Object.keys(TYPE).map(k=>`<button class="${T==k?"on":""}" onclick="S.tab='${k}';draw()">${TYPE[k]}</button>`).join("");
+ const f={postgrest:`<p class="hint">Enter your PostgREST base URL. Retrivio reads its OpenAPI description and lists every exposed table.</p><div class="row"><input id="pu" type="text" value="${esc(PG_DEFAULT)}"><button class="btn" onclick="addPg()" ${S.busy?"disabled":""}>${S.busy?"Connecting…":"Connect &amp; discover tables"}</button></div><div class="row"><input id="ph" type="text" placeholder='Headers JSON, e.g. {"Authorization":"Bearer <JWT>"} (optional)'></div>`,
+ rest:`<p class="hint">Any REST endpoint that returns JSON records.</p><div class="row"><input id="ru" type="text" placeholder="https://api.example.com/records"><input id="rn" type="text" placeholder="Name"></div><div class="row"><input id="rp" type="text" placeholder="Array path, e.g. data.items (optional)"><input id="rh" type="text" placeholder='Headers JSON, e.g. {"Authorization":"Bearer …"} (optional)'></div><button class="btn" onclick="addRest()" ${S.busy?"disabled":""}>${S.busy?"Testing…":"Test &amp; add"}</button>`,
+ file:`<p class="hint">Upload a CSV, JSON or Excel (.xlsx / .xls) file, or paste CSV/JSON text.</p><div class="row"><input type="file" accept=".csv,.json,.txt,.xlsx,.xls" onchange="readF(this)"><input id="fn" type="text" placeholder="Source name"></div>${S.pendingFile?`<div class="row"><span class="tag ok">Excel loaded: ${esc(S.pendingFile.file)}</span>${S.pendingFile.sheetNames.length>1?`<label class="hint" style="margin:0">Sheet <select id="fs" onchange="pickSheet(this.value)">${S.pendingFile.sheetNames.map(n=>`<option ${n==S.pendingFile.sheetName?"selected":""}>${esc(n)}</option>`).join("")}</select></label>`:""}<span class="tag">${S.pendingFile.rows.length} rows · ${S.pendingFile.cols.length} fields</span><button class="btn g s" onclick="S.pendingFile=null;draw()">Clear</button></div>`:`<textarea id="ft" rows="4" style="width:100%;font:12.5px ui-monospace,monospace" placeholder="Paste CSV or JSON"></textarea>`}<div class="row"><button class="btn" onclick="addFile()">Add source</button></div>`}[T];
+ return `<div class="card"><h3>Add a data source</h3><div class="tabs">${tabs}</div>${f}</div>`}
+function p0(){return `<h1>Select data sources</h1><p class="lead">Connect your own sources, then pick two or more to combine.</p>
+${S.sources.length?`<div class="grid">${S.sources.map(s=>`<div class="src ${S.sel.includes(s.id)?"sel":""}" onclick="pick(${js(s.id)})"><div class="ck">${S.sel.includes(s.id)?(S.sel.indexOf(s.id)+1):""}</div><b>${esc(s.name)}</b><div class="hint" style="margin:2px 0 8px;word-break:break-all">${esc(s.type=="postgrest"?s.cfg.base:s.type=="rest"?s.cfg.url:"Uploaded file")}</div><span class="tag ok">${TYPE[s.type]}</span><span class="tag">${s.cols.length} fields</span>${s.rows?`<span class="tag">${s.rows.length} rows</span>`:""}<button class="btn g s" onclick="event.stopPropagation();rm(${js(s.id)})">Remove</button></div>`).join("")}</div>
+${S.sel.length?`<p class="hint" style="margin-top:10px">Selection order matters: source #1 is the base table, every other source is joined onto it.</p>`:""}`:`<div class="empty">No data sources yet. Connect your PostgREST database, a REST API, or upload a file below.</div>`}
+<div style="height:14px"></div>${addForm()}`}
+function pick(id){const i=S.sel.indexOf(id);i>=0?S.sel.splice(i,1):S.sel.push(id);S.sel.forEach(x=>S.cols[x]=S.cols[x]||[...sr(x).cols]);S.raw={};S.err={};draw()}
+function rm(id){S.sources=S.sources.filter(x=>x.id!=id);S.sel=S.sel.filter(x=>x!=id);delete S.cols[id];delete S.flt[id];delete S.maps[id];S.raw={};persist();draw()}
+const slug=x=>String(x).toLowerCase().replace(/\W+/g,"_").replace(/^_|_$/g,"")||"src";
+function add(s){s.id=slug(s.id);if(S.sources.some(x=>x.id==s.id))s.id+="_"+Date.now()%100000;S.sources.push(s);return s}
+const clr=(...ids)=>ids.forEach(id=>{const e=$("#"+id);if(e)e.value=""});
+const parseHeaders=id=>{const t=v(id);if(!t)return undefined;const h=JSON.parse(t);if(!h||typeof h!="object"||Array.isArray(h))throw Error();return h};
+async function busy(fn){S.busy=1;draw();try{await fn()}finally{S.busy=0;draw()}}
+async function addPg(){const base=v("pu").replace(/\/+$/,"");if(!base)return toast("Enter the PostgREST base URL");let headers;try{headers=parseHeaders("ph")}catch(e){return toast("Headers must be a JSON object")}
+ await busy(async()=>{try{const t=await Core.adapters.postgrest.discover(base,headers);let n=0;t.forEach(x=>{if(!S.sources.some(s=>s.type=="postgrest"&&s.cfg.base==base&&s.cfg.table==x.table)){add({id:"pg_"+x.table,name:x.table,type:"postgrest",cfg:{base,table:x.table,headers},cols:x.cols});n++}});persist();toast(`Connected. ${n} new table(s) added`)}catch(e){toast(e.message)}})}
+async function addRest(){const u=v("ru");if(!u)return toast("Enter the endpoint URL");try{new URL(u)}catch(e){return toast("That is not a valid URL")}let h;try{h=parseHeaders("rh")}catch(e){return toast("Headers must be a JSON object")}const name=v("rn"),path=v("rp");
+ await busy(async()=>{try{const cfg={url:u,path,headers:h},d=await Core.adapters.rest.discover(cfg);add({id:"rest_"+(name||Date.now()%100000),name:name||new URL(u).pathname.split("/").filter(Boolean).pop()||"rest_source",type:"rest",cfg,cols:d.cols});clr("ru","rn","rp","rh");persist();toast("Source added")}catch(e){toast(e.message)}})}
+let excelBuf=null;
+function readF(i){const f=i.files[0];if(!f)return;const isX=/\.xlsx?$/i.test(f.name),r=new FileReader(),nm=f.name.replace(/\.\w+$/,"");
+ r.onload=()=>{if(isX){try{excelBuf=r.result;const d=Core.parseExcel(excelBuf);S.pendingFile={file:f.name,...d};draw();if(!v("fn"))$("#fn").value=nm}catch(e){S.pendingFile=null;toast("Could not read Excel file: "+e.message)}}
+  else{S.pendingFile=null;if(!$("#ft"))draw();$("#ft").value=r.result;if(!v("fn"))$("#fn").value=nm}};
+ isX?r.readAsArrayBuffer(f):r.readAsText(f)}
+function pickSheet(n){try{const nm=v("fn"),d=Core.parseExcel(excelBuf,{sheetName:n});S.pendingFile={file:S.pendingFile.file,...d};draw();$("#fn").value=nm}catch(e){toast(e.message)}}
+function addFile(){try{const n=v("fn")||(S.pendingFile?S.pendingFile.file.replace(/\.\w+$/,""):"file_source");let d;
+ if(S.pendingFile)d=S.pendingFile;else{const t=v("ft");if(!t)return toast("Choose a file or paste data");d=Core.parseData(t)}
+ add({id:"file_"+n,name:n,type:"file",cfg:{},cols:d.cols,rows:d.rows});S.pendingFile=null;excelBuf=null;clr("fn","ft");persist();toast("Source added");draw()}catch(e){toast("Could not read data: "+e.message)}}
+
+/* ---------- Step 2: request ---------- */
+const OPS=[["eq","equals"],["neq","not equal"],["gt","greater than"],["gte","greater or equal"],["lt","less than"],["lte","less or equal"],["ilike","contains"]];
+function p1(){return `<h1>Build the request</h1><p class="lead">Choose fields and an optional filter. For PostgREST sources, Retrivio writes the request URL for you.</p>
+${S.sel.map(id=>{const f=S.flt[id]||{},s=sr(id);return `<div class="card"><h3>${esc(s.name)} <span class="tag">${TYPE[s.type]}</span></h3><p class="hint">Fields (${S.cols[id].length} of ${s.cols.length}) · <a href="#" onclick="event.preventDefault();allCols(${js(id)},1)">all</a> · <a href="#" onclick="event.preventDefault();allCols(${js(id)},0)">none</a></p>${s.cols.map(c=>`<span class="chip ${S.cols[id].includes(c)?"on":""}" onclick="tg(${js(id)},${js(c)})">${esc(c)}</span>`).join("")}
+<div class="row"><small class="hint" style="margin:0">Filter</small><select onchange="setF(${js(id)},'col',this.value)">${s.cols.map(c=>`<option value="${esc(c)}" ${f.col==c?"selected":""}>${esc(c)}</option>`).join("")}</select><select onchange="setF(${js(id)},'op',this.value)">${OPS.map(([k,l])=>`<option value="${k}" ${f.op==k?"selected":""}>${l}</option>`).join("")}</select><input type="text" style="flex:0 1 200px;min-width:120px" placeholder="value (optional)" value="${esc(f.val||"")}" onchange="setF(${js(id)},'val',this.value)">${f.val?`<button class="btn g s" onclick="delete S.flt[${js(id)}];S.raw={};draw()">Clear filter</button>`:""}</div><div class="code">${esc(reqOf(id)).replace(/^GET/,"<b>GET</b>")}</div></div>`}).join("")}
+<div class="card"><label>Row limit <input type="number" min="1" max="10000" value="${S.limit}" style="width:100px" onchange="S.limit=Math.min(10000,Math.max(1,+this.value||50));S.raw={};draw()"></label></div>`}
+function allCols(id,on){S.cols[id]=on?[...sr(id).cols]:[];S.raw={};draw()}
+function tg(id,c){const a=S.cols[id],i=a.indexOf(c);i>=0?a.splice(i,1):a.push(c);S.raw={};draw()}
+function setF(id,k,x){S.flt[id]=S.flt[id]||{col:sr(id).cols[0],op:"eq",val:""};S.flt[id][k]=x;S.raw={};draw()}
+
+/* ---------- Step 3: retrieve ---------- */
+async function fetchAll(){S.raw={};S.err={};S.busy=1;draw();
+ await Promise.all(S.sel.map(async id=>{const s=sr(id);try{S.raw[id]=await Core.adapters[s.type].fetch(s,S.cols[id],S.flt[id],S.limit)}catch(e){S.err[id]=e.message}}));
+ S.busy=0;draw();if(Object.keys(S.err).length)toast("Some sources failed. See details below.")}
+function p2(){return `<h1>Retrieve &amp; preview</h1><p class="lead">Send the requests and inspect the raw data. Quality checks flag what needs cleaning.</p><div class="row"><button class="btn" onclick="fetchAll()" ${S.busy?"disabled":""}>${S.busy?"Retrieving…":got()?"↻ Re-run requests":"▶ Retrieve data"}</button></div>
+${S.sel.map(id=>S.err[id]?`<div class="card"><h3>${esc(sr(id).name)}</h3><span class="tag er">Failed</span> <span class="hint">${esc(S.err[id])}</span></div>`:S.raw[id]?(q=>`<div class="card"><div class="row" style="justify-content:space-between"><h3 style="margin:0">${esc(sr(id).name)}</h3><span class="tag ok">${S.raw[id].length} rows retrieved</span></div><div class="row"><span class="tag ${q.n?"wr":"ok"}">${q.n} nulls</span><span class="tag ${q.w?"wr":"ok"}">${q.w} padded text</span><span class="tag ${q.d?"wr":"ok"}">${q.d} non-ISO dates</span><span class="tag ${q.u?"wr":"ok"}">${q.u} duplicates</span></div>${tbl(S.raw[id],S.cols[id])}</div>`)(Core.quality(S.raw[id])):"").join("")}`}
+
+/* ---------- Step 4: mapping (every extra source maps onto source #1) ---------- */
+const guessKey=(ca,cb)=>{const both=ca.filter(c=>cb.includes(c));return both.find(c=>/(^|_)id$/i.test(c))||both[0]||null};
+function mapOf(id){const a=S.sel[0],ca=S.cols[a],cb=S.cols[id],m=S.maps[id]||{};
+ if(!ca.includes(m.l)||!cb.includes(m.r)){const g=guessKey(ca,cb);m.l=ca.includes(m.l)?m.l:(g||ca[0]);m.r=cb.includes(m.r)?m.r:(g&&cb.includes(g)?g:cb[0])}
+ return S.maps[id]=m}
+function p3(){const a=S.sel[0],A=tf(a);
+ return `<h1>Map key fields</h1><p class="lead">Tell Retrivio which fields identify the same record. Every source is matched against <b>${esc(sr(a).name)}</b> (source #1).</p>
+${S.sel.slice(1).map(b=>{const m=mapOf(b),B=tf(b),keys=new Set(B.map(y=>String(y[m.r]))),n=A.filter(x=>keys.has(String(x[m.l]))).length,p=A.length?Math.round(n/A.length*100):0;
+ return `<div class="card"><div class="map"><label><small class="hint">${esc(sr(a).name)}</small><select style="width:100%" onchange="S.maps[${js(b)}].l=this.value;draw()">${S.cols[a].map(c=>`<option value="${esc(c)}" ${c==m.l?"selected":""}>${esc(c)}</option>`).join("")}</select></label><span>⇄</span><label><small class="hint">${esc(sr(b).name)}</small><select style="width:100%" onchange="S.maps[${js(b)}].r=this.value;draw()">${S.cols[b].map(c=>`<option value="${esc(c)}" ${c==m.r?"selected":""}>${esc(c)}</option>`).join("")}</select></label></div>
+<p style="margin:14px 0 0"><b>${p}% match</b> <span class="hint">· ${n} of ${A.length} rows in ${esc(sr(a).name)} have a partner in ${esc(sr(b).name)} (after cleaning)</span></p><div class="bar"><i style="width:${p}%"></i></div></div>`}).join("")}
+<div class="grid">${S.sel.map(id=>`<div class="card"><h3>${esc(sr(id).name)}</h3>${tbl(S.raw[id].slice(0,4),S.cols[id])}</div>`).join("")}</div>`}
+
+/* ---------- Step 5: cleaning ---------- */
+function p4(){const o=[["trim","Trim whitespace and proper-case names","Cleans padded text and name fields"],["date","Standardize dates to YYYY-MM-DD","Converts MM/DD/YYYY values"],["fill","Fill empty values","status becomes “pending”, other fields “N/A”"],["dedupe","Remove duplicate rows","Keeps the first occurrence"]];
+ return `<h1>Clean &amp; transform</h1><p class="lead">Toggle operations and watch the tables update. Highlighted cells show what changed.</p><div class="card">${o.map(([k,t,d])=>`<label class="opt"><input type="checkbox" ${S.tf[k]?"checked":""} onchange="S.tf['${k}']=this.checked?1:0;draw()"><span><b>${t}</b><small>${d}</small></span></label>`).join("")}</div>
+${S.sel.map(id=>{const raw=S.raw[id],t=tf(id),before=Core.transform(raw,{...S.tf,dedupe:0});return `<div class="card"><div class="row" style="justify-content:space-between"><h3 style="margin:0">${esc(sr(id).name)}</h3><span class="tag ok">${raw.length} → ${t.length} rows</span></div>${tbl(before,S.cols[id],(i,c,x)=>String(raw[i][c]??"")!==String(x))}${t.length<raw.length?`<p class="hint" style="margin-top:8px">${raw.length-t.length} duplicate row(s) will be removed.</p>`:""}</div>`}).join("")}`}
+
+/* ---------- Step 6: integrate (chained joins onto source #1) ---------- */
+function integ(){let acc=tf(S.sel[0]),res={rows:acc,cols:S.cols[S.sel[0]],ua:0,ub:0},per=[];
+ S.sel.slice(1).forEach(b=>{const m=mapOf(b);res=Core.join(acc,tf(b),m.l,m.r,S.join);per.push({id:b,ua:res.ua,ub:res.ub});acc=res.rows});
+ return {...res,per}}
+function p5(){const r=integ(),a=esc(sr(S.sel[0]).name);return `<h1>Integrate</h1><p class="lead">Combine the datasets using the mapped keys.</p><div class="card"><div class="row"><label>Join type <select onchange="S.join=this.value;draw()"><option value="inner" ${S.join=="inner"?"selected":""}>Inner: matching rows only</option><option value="left" ${S.join=="left"?"selected":""}>Left: keep every ${a} row</option></select></label></div>
+<div class="stat"><div><b>${r.rows.length}</b>output rows</div><div><b>${r.cols.length}</b>fields</div>${r.per.map(x=>`<div><b>${x.ua}</b>rows with no match in ${esc(sr(x.id).name)}</div><div><b>${x.ub}</b>${esc(sr(x.id).name)} rows unused</div>`).join("")}</div>${tbl(r.rows,r.cols)}</div>`}
+
+/* ---------- Step 7: save & export ---------- */
+const cfg=()=>({sources:S.sel.map(id=>({source:sr(id).name,type:sr(id).type,request:reqOf(id)})),mapping:Object.fromEntries(S.sel.slice(1).map(b=>{const m=mapOf(b);return [sr(S.sel[0]).name+"."+m.l,sr(b).name+"."+m.r]})),transforms:Object.keys(S.tf).filter(k=>S.tf[k]),join:S.join});
+const copy=(txt,msg)=>navigator.clipboard.writeText(txt).then(()=>toast(msg),()=>toast("Copy blocked by the browser. Use Download instead."));
+function p6(){const r=integ();return `<h1>Save &amp; export</h1><p class="lead">Save this setup to rerun it later, then export the integrated output.</p>
+<div class="card"><h3>Reusable configuration</h3><div class="row"><input id="cn" type="text" placeholder="e.g. Customer Sales Report"><button class="btn" onclick="save()">Save configuration</button></div><div class="code">${esc(JSON.stringify(cfg(),null,1))}</div></div>
+<div class="card"><h3>Integrated output · ${r.rows.length} rows</h3><div class="row"><button class="btn" onclick="exp('csv')">Download CSV</button><button class="btn g" onclick="exp('json')">Download JSON</button>${typeof XLSX!="undefined"?`<button class="btn g" onclick="exp('xlsx')">Download Excel</button>`:""}<button class="btn g" onclick="copy(Core.toCSV(integ().rows,integ().cols),'CSV copied')">Copy CSV</button><button class="btn g" onclick="copy(JSON.stringify(integ().rows,null,1),'JSON copied')">Copy JSON</button></div>${tbl(r.rows,r.cols)}</div>`}
+function save(){const n=v("cn");if(!n)return toast("Enter a configuration name");const c=JSON.parse(JSON.stringify({sel:S.sel,cols:S.cols,tf:S.tf,maps:S.maps,flt:S.flt}));S.saved.push({n,...c,join:S.join,limit:S.limit,c:cfg(),at:new Date().toISOString()});persist();toast("Configuration saved");chrome()}
+function saved(){return `<h1>Saved configurations</h1><p class="lead">Re-run a stored setup in one click. Saved in this browser.</p>${S.saved.length?S.saved.map((s,i)=>`<div class="card row" style="justify-content:space-between"><div><b>${esc(s.n)}</b><div class="hint" style="margin:0">${esc(s.c.sources.map(x=>x.source).join(" + "))} · ${esc(s.join)} join · ${s.c.transforms.length} transforms${s.at?" · "+esc(new Date(s.at).toLocaleString()):""}</div></div><span><button class="btn" onclick="load(${i})">Load &amp; run</button> <button class="btn g" onclick="S.saved.splice(${i},1);persist();draw()">Delete</button></span></div>`).join(""):`<div class="empty">Nothing saved yet. Finish the workflow and save one in step 7.</div>`}`}
+async function load(i){const s=JSON.parse(JSON.stringify(S.saved[i]));if(s.sel.some(x=>!sr(x)))return toast("A source in this configuration was removed");
+ Object.assign(S,{sel:s.sel,cols:s.cols,tf:s.tf,maps:s.maps||{},join:s.join,limit:s.limit,flt:s.flt||{},view:"flow",step:2});await fetchAll();if(got()){S.done=6;go(5)}else go(2)}
+function exp(kind){try{const r=integ();let blob,name="retrivio_output.";
+ if(kind=="xlsx"){const ws=XLSX.utils.json_to_sheet(r.rows,{header:r.cols}),wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,"Integrated");return XLSX.writeFile(wb,name+"xlsx")}
+ blob=kind=="json"?new Blob([JSON.stringify(r.rows,null,1)],{type:"application/json"}):new Blob([Core.toCSV(r.rows,r.cols)],{type:"text/csv"});
+ const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name+kind;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000)}catch(e){toast("Download failed: "+e.message+". Use Copy instead.")}}
+function draw(){
+ /* keep typed-in form values across re-renders */
+ const keep=["pu","ph","ru","rn","rp","rh","fn","ft","cn"].map(id=>[id,$("#"+id)&&$("#"+id).value]);
+ if(S.sel.some(id=>!sr(id)))S.sel=S.sel.filter(sr);
+ if(S.view=="flow"&&!canGo(S.step))S.step=0;
+ chrome();$("#main").innerHTML=S.view=="saved"?saved():[p0,p1,p2,p3,p4,p5,p6][S.step]();
+ keep.forEach(([id,x])=>{const e=$("#"+id);if(e&&x!=null&&x!=="")e.value=x})}
+draw();
