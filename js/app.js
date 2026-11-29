@@ -7,11 +7,11 @@ const $=s=>document.querySelector(s),sr=id=>S.sources.find(x=>x.id==id),v=id=>{c
 const esc=x=>String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const js=x=>esc(JSON.stringify(String(x)));/* safe string literal inside an onclick="" attribute */
 let toastT;const toast=(m,ms)=>{const t=$("#toast");t.textContent=m;t.className="on";clearTimeout(toastT);toastT=setTimeout(()=>t.className="",ms||Math.max(2400,Math.min(7000,m.length*45)))};
-const LS={get(k,d){try{return JSON.parse(localStorage.getItem(k)||"null")??d}catch(e){return d}},set(k,x){try{localStorage.setItem(k,JSON.stringify(x))}catch(e){}}};
+const LS={get(k,d){try{return JSON.parse(localStorage.getItem(k)||"null")??d}catch(e){return d}},set(k,x){try{localStorage.setItem(k,JSON.stringify(x));return true}catch(e){return false}}};
 S.sources=LS.get("retrivio_sources",[]);S.saved=LS.get("retrivio_saved",[]);
 /* Drop sample sources (and configs using them) left over from the old demo */
 {const demo=s=>/^file_sample_/.test(s.id);if(S.sources.some(demo)){S.sources=S.sources.filter(s=>!demo(s));S.saved=S.saved.filter(c=>!(c.sel||[]).some(id=>/^file_sample_/.test(id)));try{localStorage.setItem("retrivio_sources",JSON.stringify(S.sources));localStorage.setItem("retrivio_saved",JSON.stringify(S.saved))}catch(e){}}}
-const persist=()=>{LS.set("retrivio_sources",S.sources);LS.set("retrivio_saved",S.saved)};
+const persist=()=>{const ok=LS.set("retrivio_sources",S.sources)&LS.set("retrivio_saved",S.saved);if(!ok)toast("Browser storage is full: this works now, but large uploaded files will be gone after a reload. Remove unused file sources, or load big data through PostgREST.",9000);return ok};
 /* Served by the Express server: use its same-origin /pg proxy. Opened as a file: talk to PostgREST directly. */
 const PG_DEFAULT=location.protocol.startsWith("http")?location.origin+"/pg":"http://localhost:3000";
 const TYPE={postgrest:"PostgREST",rest:"REST API",file:"File"};
@@ -19,7 +19,8 @@ const tf=id=>Core.transform(S.raw[id],S.tf);
 const got=()=>S.sel.length>=2&&S.sel.every(i=>S.raw[i]);
 const colsOk=()=>S.sel.every(x=>S.cols[x]&&S.cols[x].length);
 const reqOf=id=>{const s=sr(id);return s.type=="postgrest"?"GET "+Core.adapters.postgrest.url(s,S.cols[id],S.flt[id],S.limit):s.type=="rest"?"GET "+Core.adapters.rest.buildUrl(s.cfg)+"   (filtered inside Retrivio)":"File: "+s.name+"   (read in the browser)"};
-function tbl(rows,cols,fx){rows=rows||[];cols=cols||Object.keys(rows[0]||{});if(!rows.length)return `<p class="hint">No rows.</p>`;return `<div class="ov"><table><tr>${cols.map(c=>`<th>${esc(c)}</th>`).join("")}</tr>${rows.map((r,i)=>`<tr>${cols.map(c=>r[c]==null||r[c]===""?`<td class="nl">null</td>`:`<td class="${fx&&fx(i,c,r[c])?"fx":""}">${esc(typeof r[c]=="object"?JSON.stringify(r[c]):r[c])}</td>`).join("")}</tr>`).join("")}</table></div>`}
+const SHOW=200;/* rows drawn per table; downloads and joins always use every row */
+function tbl(rows,cols,fx){const all=rows||[];cols=cols||Object.keys(all[0]||{});if(!all.length)return `<p class="hint">No rows.</p>`;rows=all.slice(0,SHOW);return `${all.length>SHOW?`<p class="hint">Showing the first ${SHOW} of ${all.length} rows. Downloads include all rows.</p>`:""}<div class="ov"><table><tr>${cols.map(c=>`<th>${esc(c)}</th>`).join("")}</tr>${rows.map((r,i)=>`<tr>${cols.map(c=>r[c]==null||r[c]===""?`<td class="nl">null</td>`:`<td class="${fx&&fx(i,c,r[c])?"fx":""}">${esc(typeof r[c]=="object"?JSON.stringify(r[c]):r[c])}</td>`).join("")}</tr>`).join("")}</table></div>`}
 const canGo=i=>i==0||(S.sel.length>=2&&(i==1||(colsOk()&&(i==2||got()))));
 function go(i){if(!canGo(i))return;S.view="flow";S.step=i;S.done=Math.max(S.done,i);draw();scrollTo(0,0)}
 const REASON=["Select at least two data sources.","Choose at least one field per source.","Retrieve the data from every source to continue."];

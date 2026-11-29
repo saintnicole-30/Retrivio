@@ -160,8 +160,22 @@ const Core = (() => {
         if (offset) u += `&offset=${encodeURIComponent(offset)}`;
         return u;
       },
-      fetch(s, cols, f, limit, offset = 0) {
-        return get(this.url(s, cols, f, limit, offset), s.cfg.headers);
+      // Fetches in pages so servers with a per-request cap (Supabase returns at most 1,000 rows by default)
+      // still deliver the full row limit. Stops when the server returns an empty page.
+      async fetch(s, cols, f, limit, offset = 0) {
+        const want = limit == null || limit === "" ? Infinity : Number(limit);
+        const PAGE = 1000;
+        const out = [];
+        let at = Number(offset) || 0;
+        while (out.length < want) {
+          const n = Math.min(PAGE, want - out.length);
+          const page = await get(this.url(s, cols, f, n === Infinity ? PAGE : n, at), s.cfg.headers);
+          if (!Array.isArray(page) || !page.length) break;
+          out.push(...page);
+          at += page.length;
+          if (want === Infinity && page.length < PAGE) break;
+        }
+        return out;
       }
     },
 
