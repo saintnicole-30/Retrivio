@@ -91,7 +91,9 @@ module.exports = function createAuth({ SB, KEY, PG_ALLOWED, APP_URL }) {
   const pgListed = email => PG_ALLOWED.includes("*") || PG_ALLOWED.includes(String(email || "").toLowerCase());
   async function canUsePg(s) { return pgListed(s.claims.email) && await isConfirmed(s); }
 
-  // ---------- small in-memory rate limiter (per IP) ----------
+  // ---------- small in-memory rate limiter ----------
+  // Counted per EMAIL (stops password guessing on any one account) and, with a much higher ceiling, per network.
+  // A whole office or classroom shares one IP address, so a low per-IP limit would block group sign-ups.
   const hits = new Map();
   const limited = (key, max, windowMs) => {
     const now = Date.now(), h = (hits.get(key) || []).filter(t => now - t < windowMs);
@@ -115,7 +117,9 @@ module.exports = function createAuth({ SB, KEY, PG_ALLOWED, APP_URL }) {
 
   router.post("/auth/login", sameOrigin, json, async (req, res) => {
     const { email, password } = req.body || {};
-    if (limited("login:" + req.ip, 10, 10 * 60e3)) return res.status(429).json({ message: "Too many attempts. Wait 10 minutes and try again." });
+    const who = String(email || "").trim().toLowerCase();
+    if (limited("login:" + who, 10, 10 * 60e3) || limited("login-ip:" + req.ip, 100, 10 * 60e3))
+      return res.status(429).json({ message: "Too many sign-in attempts. Wait 10 minutes and try again." });
     if (!emailOk(email) || typeof password !== "string") return res.status(400).json({ message: "Enter your email and password." });
     const r = await gotrue("/token?grant_type=password", { body: { email: email.trim(), password } });
     if (!r.body.access_token) {
@@ -128,7 +132,9 @@ module.exports = function createAuth({ SB, KEY, PG_ALLOWED, APP_URL }) {
 
   router.post("/auth/signup", sameOrigin, json, async (req, res) => {
     const { email, password } = req.body || {};
-    if (limited("signup:" + req.ip, 5, 60 * 60e3)) return res.status(429).json({ message: "Too many sign-ups from this network. Try again in an hour." });
+    const who = String(email || "").trim().toLowerCase();
+    if (limited("signup:" + who, 3, 60 * 60e3)) return res.status(429).json({ message: "Too many sign-up attempts for this email. Try again in an hour, or check your inbox for the confirmation link." });
+    if (limited("signup-ip:" + req.ip, 30, 60 * 60e3)) return res.status(429).json({ message: "Too many sign-ups from this network in the last hour. Try again later." });
     if (!emailOk(email)) return res.status(400).json({ message: "Enter a valid email address." });
     if (!pwOk(password)) return res.status(400).json({ message: "Use a password of at least 8 characters." });
     const r = await gotrue("/signup?redirect_to=" + encodeURIComponent(appUrl(req) + "/auth/callback"), { body: { email: email.trim(), password } });
@@ -139,7 +145,9 @@ module.exports = function createAuth({ SB, KEY, PG_ALLOWED, APP_URL }) {
 
   router.post("/auth/forgot", sameOrigin, json, async (req, res) => {
     const { email } = req.body || {};
-    if (limited("forgot:" + req.ip, 5, 60 * 60e3)) return res.status(429).json({ message: "Too many requests. Try again in an hour." });
+    const who = String(email || "").trim().toLowerCase();
+    if (limited("forgot:" + who, 3, 60 * 60e3) || limited("forgot-ip:" + req.ip, 30, 60 * 60e3))
+      return res.status(429).json({ message: "Too many reset requests. Try again in an hour, or check your inbox for the last link." });
     if (!emailOk(email)) return res.status(400).json({ message: "Enter a valid email address." });
     await gotrue("/recover?redirect_to=" + encodeURIComponent(appUrl(req) + "/auth/callback"), { body: { email: email.trim() } });
     // Same answer whether or not the account exists (doesn't reveal who has an account).
