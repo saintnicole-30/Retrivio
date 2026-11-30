@@ -36,15 +36,20 @@ create index if not exists retrivio_sources_owner_idx on public.retrivio_sources
 create index if not exists retrivio_configs_owner_idx on public.retrivio_configs (owner);
 create index if not exists retrivio_configs_shared_idx on public.retrivio_configs (shared) where shared;
 
--- owner and owner_email always come from the login token, never from what the client sends
+-- Row count of an uploaded file, so the source list can be shown without downloading the rows.
+alter table public.retrivio_sources add column if not exists row_count integer;
+update public.retrivio_sources set row_count = jsonb_array_length(rows)
+  where row_count is null and jsonb_typeof(rows) = 'array';
+
+-- owner and owner_email come from the login token on insert, and can never change afterwards
 create or replace function public.retrivio_set_owner() returns trigger
 language plpgsql security invoker set search_path = '' as $$
 begin
-  new.owner := auth.uid();
+  if tg_op = 'INSERT' then new.owner := auth.uid(); else new.owner := old.owner; end if;
   if tg_table_name = 'retrivio_configs' then
-    new.owner_email := auth.jwt() ->> 'email';
+    if tg_op = 'INSERT' then new.owner_email := auth.jwt() ->> 'email';
+    else new.owner_email := old.owner_email; new.created_at := old.created_at; end if;
     new.updated_at := now();
-    if tg_op = 'UPDATE' then new.created_at := old.created_at; end if;
   end if;
   return new;
 end $$;
@@ -59,9 +64,22 @@ create trigger retrivio_configs_owner before insert or update on public.retrivio
 alter table public.retrivio_sources enable row level security;
 alter table public.retrivio_configs enable row level security;
 
+-- Sources: analysts read their own, plus sources used by a configuration someone SHARED (so teammates can
+-- run it without copying the file). Only the owner can add, change or delete.
 drop policy if exists "own sources" on public.retrivio_sources;
-create policy "own sources" on public.retrivio_sources for all to authenticated
+drop policy if exists "read own or shared sources" on public.retrivio_sources;
+create policy "read own or shared sources" on public.retrivio_sources for select to authenticated
+  using (owner = (select auth.uid()) or exists (
+    select 1 from public.retrivio_configs c where c.shared and c.body -> 'sel' ? retrivio_sources.id::text));
+drop policy if exists "add own sources" on public.retrivio_sources;
+create policy "add own sources" on public.retrivio_sources for insert to authenticated
+  with check (owner = (select auth.uid()));
+drop policy if exists "change own sources" on public.retrivio_sources;
+create policy "change own sources" on public.retrivio_sources for update to authenticated
   using (owner = (select auth.uid())) with check (owner = (select auth.uid()));
+drop policy if exists "delete own sources" on public.retrivio_sources;
+create policy "delete own sources" on public.retrivio_sources for delete to authenticated
+  using (owner = (select auth.uid()));
 
 drop policy if exists "read own or shared configs" on public.retrivio_configs;
 create policy "read own or shared configs" on public.retrivio_configs for select to authenticated

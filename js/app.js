@@ -18,9 +18,14 @@ const persist=()=>{if(API.on)return true;const ok=LS.set("retrivio_sources",S.so
 const fromServerCfg=r=>({...r.body,n:r.name,id:r.id,shared:r.shared,mine:r.mine,by:r.owner_email,at:r.created_at});
 const rekey=(o,map)=>Object.fromEntries(Object.entries(o||{}).map(([k,x])=>[map[k]||k,x]));
 /* Copy of a source stored inside a saved configuration, so teammates can open it. API keys in headers are never shared. */
-const snapshot=s=>({id:s.id,name:s.name,type:s.type,cfg:{...(s.cfg||{}),headers:undefined},cols:s.cols,rows:s.rows||null});
+const nrows=s=>s.rows?s.rows.length:(s.row_count??null);
+/* Pointer to a source, stored inside a saved configuration. File rows are NOT copied (stored once, in the source);
+   teammates read the owner's file while the configuration is shared. API keys in headers are never included. */
+const snapshot=s=>({id:s.id,name:s.name,type:s.type,cfg:{...(s.cfg||{}),headers:undefined},cols:s.cols,row_count:nrows(s)});
+/* Rows of uploaded files are downloaded only when needed (not at sign-in) */
+async function ensureRows(s){if(API.on&&s.type=="file"&&!s.rows){const full=await API.call("GET","/sources/"+s.id);s.rows=full.rows||[];s.row_count=s.rows.length}return s}
 async function addSource(s){
- if(API.on){const row=await API.call("POST","/sources",{name:s.name,type:s.type,cfg:s.cfg||{},cols:s.cols||[],rows:s.rows||null});S.sources.push(row);return row}
+ if(API.on){const row=await API.call("POST","/sources",{name:s.name,type:s.type,cfg:s.cfg||{},cols:s.cols||[],rows:s.rows||null});row.rows=s.rows||null;S.sources.push(row);return row}
  s.id=slug(s.id||s.type+"_"+s.name);if(S.sources.some(x=>x.id==s.id))s.id+="_"+Date.now()%100000;S.sources.push(s);persist();return s}
 async function init(){
  if(location.protocol.startsWith("http")){try{const r=await fetch("/api/me");const j=r.ok?await r.json():{};if(j.email){API.me=j;API.on=true}}catch(e){}}
@@ -98,11 +103,11 @@ function addForm(){const T=S.tab,tabs=Object.keys(TYPE).map(k=>`<button class="$
  return `<div class="card"><h3>Add a data source</h3><div class="tabs">${tabs}</div>${f}</div>`}
 function p0(){const w=localWork();return `<h1>Select data sources</h1><p class="lead">Connect your own sources, then pick two or more to combine.</p>
 ${w?`<div class="card"><b>Saved in this browser</b><p class="hint">${w.s.length} source(s) and ${w.c.length} configuration(s) from before accounts are still in this browser. Move them into your account so they're available on any computer.</p><div class="row"><button class="btn" onclick="importLocal()" ${S.busy?"disabled":""}>${S.busy?"Moving…":"Move to my account"}</button><button class="btn g" onclick="S.hideImport=1;draw()">Not now</button></div></div>`:""}
-${S.sources.length?`<div class="grid">${S.sources.map(s=>`<div class="src ${S.sel.includes(s.id)?"sel":""}" onclick="pick(${js(s.id)})"><div class="ck">${S.sel.includes(s.id)?(S.sel.indexOf(s.id)+1):""}</div><b>${esc(s.name)}</b><div class="hint" style="margin:2px 0 8px;word-break:break-all">${esc(s.type=="postgrest"?shown(s,s.cfg.base):s.type=="rest"?shown(s,s.cfg.url):"Uploaded file")}${connOf(s)?" 🔒":""}</div><span class="tag ok">${TYPE[s.type]}</span><span class="tag">${s.cols.length} fields</span>${s.rows?`<span class="tag">${s.rows.length} rows</span>`:""}<button class="btn g s" onclick="event.stopPropagation();rm(${js(s.id)})">Remove</button></div>`).join("")}</div>
+${S.sources.length?`<div class="grid">${S.sources.map(s=>`<div class="src ${S.sel.includes(s.id)?"sel":""}" onclick="pick(${js(s.id)})"><div class="ck">${S.sel.includes(s.id)?(S.sel.indexOf(s.id)+1):""}</div><b>${esc(s.name)}</b><div class="hint" style="margin:2px 0 8px;word-break:break-all">${esc(s.type=="postgrest"?shown(s,s.cfg.base):s.type=="rest"?shown(s,s.cfg.url):"Uploaded file")}${connOf(s)?" 🔒":""}</div><span class="tag ok">${TYPE[s.type]}</span><span class="tag">${s.cols.length} fields</span>${nrows(s)!=null?`<span class="tag">${nrows(s)} rows</span>`:""}${s.shared?`<span class="tag wr">Shared by a teammate</span>`:""}<button class="btn g s" onclick="event.stopPropagation();rm(${js(s.id)})">Remove</button></div>`).join("")}</div>
 ${S.sel.length?`<p class="hint" style="margin-top:10px">Selection order matters: source #1 is the base table, every other source is joined onto it.</p>`:""}`:`<div class="empty">No data sources yet. Connect your PostgREST database, a REST API, or upload a file below.</div>`}
 <div style="height:14px"></div>${connCard()}${addForm()}`}
 function pick(id){const i=S.sel.indexOf(id);i>=0?S.sel.splice(i,1):S.sel.push(id);S.sel.forEach(x=>S.cols[x]=S.cols[x]||[...sr(x).cols]);S.raw={};S.err={};draw()}
-async function rm(id){if(API.on){try{await API.call("DELETE","/sources/"+encodeURIComponent(id))}catch(e){return toast("Could not remove: "+e.message)}}
+async function rm(id){if(API.on&&!sr(id)?.shared){try{await API.call("DELETE","/sources/"+encodeURIComponent(id))}catch(e){return toast("Could not remove: "+e.message)}}
  S.sources=S.sources.filter(x=>x.id!=id);S.sel=S.sel.filter(x=>x!=id);delete S.cols[id];delete S.flt[id];delete S.maps[id];S.raw={};persist();draw()}
 const slug=x=>String(x).toLowerCase().replace(/\W+/g,"_").replace(/^_|_$/g,"")||"src";
 const clr=(...ids)=>ids.forEach(id=>{const e=$("#"+id);if(e)e.value=""});
@@ -142,7 +147,7 @@ function setF(id,k,x){S.flt[id]=S.flt[id]||{col:sr(id).cols[0],op:"eq",val:""};S
 
 /* ---------- Step 3: retrieve ---------- */
 async function fetchAll(){S.raw={};S.err={};S.busy=1;draw();
- await Promise.all(S.sel.map(async id=>{const s=sr(id);try{S.raw[id]=await Core.adapters[s.type].fetch(s,S.cols[id],S.flt[id],S.limit)}catch(e){S.err[id]=e.message}}));
+ await Promise.all(S.sel.map(async id=>{const s=sr(id);try{await ensureRows(s);S.raw[id]=await Core.adapters[s.type].fetch(s,S.cols[id],S.flt[id],S.limit)}catch(e){S.err[id]=e.message}}));
  S.busy=0;draw();if(Object.keys(S.err).length)toast("Some sources failed. See details below.")}
 function p2(){return `<h1>Retrieve &amp; preview</h1><p class="lead">Send the requests and inspect the raw data. Quality checks flag what needs cleaning.</p><div class="row"><button class="btn" onclick="fetchAll()" ${S.busy?"disabled":""}>${S.busy?"Retrieving…":got()?"↻ Re-run requests":"▶ Retrieve data"}</button></div>
 ${S.sel.map(id=>S.err[id]?`<div class="card"><h3>${esc(sr(id).name)}</h3><span class="tag er">Failed</span> <span class="hint">${esc(S.err[id])}</span></div>`:S.raw[id]?(q=>`<div class="card"><div class="row" style="justify-content:space-between"><h3 style="margin:0">${esc(sr(id).name)}</h3><span class="tag ok">${S.raw[id].length} rows retrieved</span></div><div class="row"><span class="tag ${q.n?"wr":"ok"}">${q.n} nulls</span><span class="tag ${q.w?"wr":"ok"}">${q.w} padded text</span><span class="tag ${q.d?"wr":"ok"}">${q.d} non-ISO dates</span><span class="tag ${q.u?"wr":"ok"}">${q.u} duplicates</span></div>${tbl(S.raw[id],S.cols[id])}</div>`)(Core.quality(S.raw[id])):"").join("")}`}
@@ -194,11 +199,15 @@ function saved(){const idx=S.saved.map((s,i)=>[s,i]),mine=idx.filter(([s])=>!API
 ${mine.length?mine.map(([s,i])=>cfgCard(s,i)).join(""):`<div class="empty">Nothing saved yet. Finish the workflow and save one in step 7.</div>`}
 ${API.on?`<h3 style="margin-top:22px">Shared by teammates</h3>${team.length?team.map(([s,i])=>cfgCard(s,i)).join(""):`<p class="hint">No shared configurations yet.</p>`}`:""}`}
 /* Sources the configuration needs but this analyst doesn't have (a teammate's config): add copies from its snapshot. */
-const sameSource=x=>S.sources.find(s=>s.type==x.type&&s.name==x.name&&JSON.stringify({...(s.cfg||{}),headers:undefined})==JSON.stringify(x.cfg||{})&&(x.type!="file"||(s.rows||[]).length==(x.rows||[]).length));
+const sameSource=x=>S.sources.find(s=>s.type==x.type&&s.name==x.name&&JSON.stringify({...(s.cfg||{}),headers:undefined})==JSON.stringify(x.cfg||{})&&(x.type!="file"||nrows(s)==(x.rows?x.rows.length:x.row_count)));
 async function load(i){const s=JSON.parse(JSON.stringify(S.saved[i])),missing=s.sel.filter(x=>!sr(x));
  if(missing.length){if(!s.sources)return toast("A source in this configuration was removed");const map={};let added=0;
   try{for(const id of missing){const snap=s.sources.find(x=>x.id==id);if(!snap)return toast("A source in this configuration was removed");
-   const have=sameSource(snap);map[id]=have?have.id:(added++,(await addSource({name:snap.name,type:snap.type,cfg:snap.cfg,cols:snap.cols,rows:snap.rows})).id)}}
+   if(snap.type=="file"){let full=null;try{full=await API.call("GET","/sources/"+id)}catch(e){}
+    if(full){S.sources.push({...full,shared:!full.mine});map[id]=id;continue}
+    if(snap.rows){S.sources.push({...snap,shared:true});map[id]=id;continue} /* configuration saved before this change */
+    return toast("A file in this configuration was removed, or the configuration is no longer shared.")}
+   const have=sameSource(snap);map[id]=have?have.id:(added++,(await addSource({name:snap.name,type:snap.type,cfg:snap.cfg,cols:snap.cols})).id)}}
   catch(e){return toast("Could not add the configuration's sources: "+e.message)}
   s.sel=s.sel.map(x=>map[x]||x);s.cols=rekey(s.cols,map);s.maps=rekey(s.maps,map);s.flt=rekey(s.flt,map);
   if(added)toast(`Added ${added} source(s) from this configuration to your list.`)}

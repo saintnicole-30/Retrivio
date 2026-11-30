@@ -35,13 +35,25 @@ module.exports = function createApi({ SB, KEY, canUsePg, sameOrigin, connections
   router.get("/me", route(async req => ({ email: req.user.email, pgAllowed: await canUsePg(req.user.session), connections })));
 
   // ---------- sources ----------
-  router.get("/sources", route(req => db(req, "/retrivio_sources?select=id,name,type,cfg,cols,rows,created_at&order=created_at")));
+  // The list is sent WITHOUT file rows (only their count): signing in stays fast and uses little data.
+  // Rows are fetched per source with GET /sources/:id when the analyst actually retrieves data.
+  const META = "id,name,type,cfg,cols,row_count,created_at";
+  router.get("/sources", route(req => db(req, `/retrivio_sources?select=${META}&owner=eq.${req.user.id}&order=created_at`)));
+  router.get("/sources/:id", route(async req => {
+    if (!UUID.test(req.params.id)) throw bad("Invalid id.");
+    // RLS allows: own sources, and sources used by a configuration a teammate shared.
+    const r = await db(req, `/retrivio_sources?select=${META},owner,rows&id=eq.${req.params.id}`);
+    if (!r.length) throw Object.assign(Error("This source was removed, or its configuration is no longer shared."), { status: 404 });
+    const { owner, ...s } = r[0];
+    return { ...s, mine: owner === req.user.id };
+  }));
   router.post("/sources", route(async req => {
     const { name, type, cfg = {}, cols = [], rows = null } = req.body || {};
     if (!text(name, 200)) throw bad("Source name is required.");
     if (!TYPES.has(type)) throw bad("Unknown source type.");
     if (typeof cfg !== "object" || !Array.isArray(cols) || (rows !== null && !Array.isArray(rows))) throw bad("Invalid source data.");
-    return (await db(req, "/retrivio_sources?select=id,name,type,cfg,cols,rows,created_at", { method: "POST", body: { name, type, cfg, cols, rows } }))[0];
+    const row_count = Array.isArray(rows) ? rows.length : null;
+    return (await db(req, `/retrivio_sources?select=${META}`, { method: "POST", body: { name, type, cfg, cols, rows, row_count } }))[0];
   }));
   router.delete("/sources/:id", route(async req => {
     if (!UUID.test(req.params.id)) throw bad("Invalid id.");
