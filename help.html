@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Retrivio · User guide</title>
+<meta name="viewport" content="width=device-width, initial-scale=1"><link rel="icon" href="assets/favicon.png">
+<link rel="stylesheet" href="css/style.css">
+<style>
+.guide{max-width:1160px;margin:0 auto;padding:22px clamp(14px,3vw,32px) 80px;display:grid;grid-template-columns:220px minmax(0,1fr);gap:32px;align-items:start}
+nav.toc{position:sticky;top:calc(env(safe-area-inset-top,0px) + 16px);font-size:13px}
+nav.toc b{display:block;color:var(--mu);font-size:11px;text-transform:uppercase;letter-spacing:.06em;margin:0 0 8px}
+nav.toc a{display:block;color:var(--tx);text-decoration:none;padding:5px 10px;border-left:2px solid var(--bd)}
+nav.toc a:hover{border-color:var(--ac);color:var(--ac)}
+article{min-width:0}
+article section{background:var(--sf);border:1px solid var(--bd);border-radius:12px;padding:20px 22px;margin-bottom:16px;scroll-margin-top:16px}
+article h2{font-size:18px;margin:0 0 10px}article h3{font-size:14.5px;margin:18px 0 6px}
+article p,article li{max-width:75ch}article ol,article ul{padding-left:20px;margin:6px 0}article li{margin:3px 0}
+.k{display:inline-block;background:var(--ac2);color:var(--ac);border-radius:6px;padding:0 6px;font-weight:600;font-size:12.5px;white-space:nowrap}
+code{background:var(--bg);border:1px solid var(--bd);border-radius:5px;padding:0 5px;font:12.5px ui-monospace,Consolas,monospace;overflow-wrap:anywhere}
+a.btn{text-decoration:none;display:inline-block}
+.tip,.warn{border-radius:8px;padding:10px 12px;margin:12px 0;font-size:13.5px;max-width:75ch}
+.tip{background:var(--okb);color:var(--tx);border-left:3px solid var(--ok)}.warn{background:var(--wrb);color:var(--tx);border-left:3px solid var(--wr)}
+.tw{overflow-x:auto;margin:10px 0}.tw table{border-collapse:collapse;width:100%;font-size:13.5px;min-width:520px}
+.tw th,.tw td{border-bottom:1px solid var(--bd);padding:7px 10px;text-align:left;vertical-align:top;white-space:normal;position:static}.tw th{color:var(--mu);font-weight:600;font-size:12.5px}
+.steps{counter-reset:s;list-style:none;padding:0}.steps>li{counter-increment:s;position:relative;padding-left:34px;margin:10px 0}
+.steps>li::before{content:counter(s);position:absolute;left:0;top:0;width:24px;height:24px;border-radius:50%;background:var(--ac);color:var(--onac);font-weight:700;font-size:12.5px;display:grid;place-items:center}
+.hero{grid-column:1/-1}.hero h1{margin-bottom:6px}
+@media(max-width:820px){.guide{grid-template-columns:1fr}nav.toc{position:static;display:flex;flex-wrap:wrap;gap:4px}nav.toc b{width:100%}nav.toc a{border:1px solid var(--bd);border-radius:999px;padding:3px 10px}}
+</style></head>
+<body>
+<header><a class="logo" href="./" style="text-decoration:none"><img alt="Retrivio logo" src="assets/logo.png"><span>RETRIVIO</span></a><div class="tagl">User guide</div><a class="btn s" href="./">Open Retrivio</a></header>
+
+<div class="guide">
+<div class="hero"><h1>Retrivio user guide</h1><p class="lead">Retrivio pulls data from several places (databases, APIs and files), cleans it, combines it into one table, and exports it. This guide takes about 10 minutes to read.</p></div>
+
+<nav class="toc"><b>Contents</b>
+<a href="#start">1. Your account</a><a href="#words">2. Key words</a><a href="#data">3. Adding data</a><a href="#steps">4. The 7 steps</a>
+<a href="#joins">5. Joins</a><a href="#save">6. Saving &amp; sharing</a><a href="#safe">7. Your data &amp; keys</a><a href="#limits">8. Limits</a>
+<a href="#trouble">9. Problems &amp; fixes</a><a href="#faq">10. Questions</a></nav>
+
+<article>
+
+<section id="start"><h2>1. Your account</h2>
+<ol class="steps">
+<li>Open Retrivio and choose <span class="k">Create account</span>. Use your email and a password of at least 8 characters.</li>
+<li>Open the confirmation email from <b>Retrivio</b> and click the link. Check <b>Spam</b> if it isn't in your inbox after a few minutes.</li>
+<li>Sign in. You stay signed in on that browser for 30 days. Use <span class="k">Sign out</span> (top right) on shared computers.</li>
+</ol>
+<p><b>Forgot your password?</b> On the sign-in page choose <span class="k">Forgot password?</span>, enter your email, and open the reset link.</p>
+<div class="tip">Everything you add (sources, connections, saved setups) is stored in your account, so it's there on any computer you sign in from.</div>
+<div class="warn">The first visit of the day can take 30–60 seconds while the server wakes up. That's normal; after that it's fast.</div>
+</section>
+
+<section id="words"><h2>2. Key words</h2>
+<div class="tw"><table>
+<tr><th>Word</th><th>Meaning</th></tr>
+<tr><td><b>Source</b></td><td>One table of data: a database table, an API's list of records, or an uploaded file.</td></tr>
+<tr><td><b>Connection</b> 🔒</td><td>Your own database or API address plus its key, saved securely. One connection can give you many sources (one per table).</td></tr>
+<tr><td><b>Source #1</b></td><td>The first source you select. It's the base table; every other source is matched to it.</td></tr>
+<tr><td><b>Key field</b></td><td>The column that identifies the same record in two sources, for example a customer number.</td></tr>
+<tr><td><b>Configuration</b></td><td>A saved setup (sources, fields, filters, mapping, cleaning, join) that you can run again in one click.</td></tr>
+</table></div>
+</section>
+
+<section id="data"><h2>3. Adding data</h2>
+<p>In step 1 <b>Sources</b>, use the <b>Add a data source</b> box. There are three tabs.</p>
+
+<h3>PostgREST tab: databases</h3>
+<ul>
+<li><b>Shared team database:</b> the box is pre-filled with this server's address ending in <code>/pg</code>. Click <span class="k">Connect &amp; discover tables</span>. This only works if the admin has added your email; otherwise you'll see a note.</li>
+<li><b>Your own database (PostgREST or Supabase):</b> enter its address and, if it needs one, its key in <b>Headers JSON</b>. For Supabase:
+ <br>Address: <code>https://YOUR-PROJECT.supabase.co/rest/v1</code>
+ <br>Headers: <code>{"apikey":"YOUR-KEY"}</code>
+ <br>Retrivio lists every table it can read, and each table becomes a source.</li>
+</ul>
+
+<h3>REST API tab: any web API that returns JSON</h3>
+<ul>
+<li><b>Endpoint URL:</b> the full address, e.g. <code>https://jsonplaceholder.typicode.com/users</code> (try this one, it's a free sample).</li>
+<li><b>Array path:</b> only if the records are inside another object. For <code>{"data":{"items":[…]}}</code> type <code>data.items</code>.</li>
+<li><b>Headers JSON:</b> only if the API needs a key, e.g. <code>{"Authorization":"Bearer YOUR-TOKEN"}</code>.</li>
+</ul>
+
+<h3>File tab: CSV, JSON or Excel</h3>
+<ul>
+<li>Choose a <b>.csv, .json, .xlsx or .xls</b> file, or paste CSV/JSON text. The first row of a CSV must be the column names.</li>
+<li>For Excel files with several sheets, pick the sheet before clicking <span class="k">Add source</span>.</li>
+</ul>
+<div class="tip">Your own addresses and keys are saved as a 🔒 <b>secure connection</b>. They appear under <b>Your connections</b>, where only the key's <i>name</i> is shown, never its value.</div>
+</section>
+
+<section id="steps"><h2>4. The 7 steps</h2>
+<div class="tw"><table>
+<tr><th>Step</th><th>What to do</th><th>Tips</th></tr>
+<tr><td><b>1 Sources</b></td><td>Click two or more source cards. The number on each card is its order.</td><td>Pick the main table first (e.g. customers), so it becomes source #1.</td></tr>
+<tr><td><b>2 Request</b></td><td>Choose the fields you need, an optional filter (equals, greater than, contains…), and a row limit.</td><td>Fewer fields and a filter means faster results. The box shows the exact request Retrivio will send.</td></tr>
+<tr><td><b>3 Preview</b></td><td>Click <span class="k">Retrieve data</span>.</td><td>The quality tags count empty values, extra spaces, non-standard dates and duplicate rows.</td></tr>
+<tr><td><b>4 Mapping</b></td><td>For each extra source, choose the key field on both sides.</td><td>The <b>% match</b> tells you how many rows of source #1 found a partner. A very low % usually means the wrong columns.</td></tr>
+<tr><td><b>5 Cleaning</b></td><td>Turn cleaning options on or off and watch the highlighted cells change.</td><td>See the cleaning list below.</td></tr>
+<tr><td><b>6 Integration</b></td><td>Choose <b>Inner</b> or <b>Left</b> join (see section 5).</td><td>Check “rows with no match” and “rows unused” to spot data problems.</td></tr>
+<tr><td><b>7 Export</b></td><td>Download CSV, JSON or Excel, copy the result, or save the configuration.</td><td>Downloads include every row, even when the screen shows only the first 200.</td></tr>
+</table></div>
+
+<h3>Cleaning options (step 5)</h3>
+<ul>
+<li><b>Trim whitespace:</b> removes spaces before and after text (<code>" Manila "</code> → <code>"Manila"</code>).</li>
+<li><b>Proper-case name columns:</b> columns with “name” in the title: <code>"JUAN dela cruz"</code> → <code>"Juan Dela Cruz"</code>.</li>
+<li><b>Standardize dates:</b> converts dates like <code>03/04/2026</code> to <code>2026-03-04</code>. <b>Choose the format your data uses</b> (MM/DD or DD/MM). Dates that don't fit are left as they are and Retrivio warns you.</li>
+<li><b>Fill empty values:</b> text columns get the value you type (default <code>N/A</code>). Number columns stay empty unless you type a value such as <code>0</code>, so totals and averages stay correct.</li>
+<li><b>Remove duplicate rows:</b> removes rows that are exactly the same, keeping the first.</li>
+</ul>
+</section>
+
+<section id="joins"><h2>5. Joins: Inner or Left?</h2>
+<p>A join pairs rows from two sources that have the same key value, like matching customers to their orders by customer number.</p>
+<div class="tw"><table>
+<tr><th></th><th>Inner</th><th>Left</th></tr>
+<tr><td><b>Keeps</b></td><td>Only rows that found a partner</td><td>Every row of source #1, even without a partner</td></tr>
+<tr><td><b>Rows without a partner</b></td><td>Left out</td><td>Kept, with empty fields from the other source</td></tr>
+<tr><td><b>Use it for</b></td><td>Complete records, totals, reports</td><td>Finding what's missing (“which customers have no orders?”)</td></tr>
+</table></div>
+<div class="tip">One customer with 3 orders gives <b>3 rows</b> after the join. If you get many more rows than expected, one of your sources probably has duplicate key values.</div>
+<div class="warn">Retrivio matches <b>values</b>, not meaning. <code>users.id = 1</code> from one system and <code>customers.cust_id = 1</code> from another are matched even if they're different people. Make sure both key fields really describe the same thing.</div>
+</section>
+
+<section id="save"><h2>6. Saving &amp; sharing</h2>
+<ol class="steps">
+<li>In step 7, type a name and click <span class="k">Save configuration</span>.</li>
+<li>Open <span class="k">★ Saved configs</span> (top right) and click <span class="k">Load &amp; run</span> any time. Retrivio fetches fresh data with the same settings.</li>
+<li>Click <span class="k">Share with team</span> to let every teammate see and run it. <span class="k">Stop sharing</span> takes it back.</li>
+</ol>
+<ul>
+<li>Teammates see shared setups under <b>Shared by teammates</b>. They can run them, but can't change or delete yours.</li>
+<li>Uploaded files in a shared setup can be read by teammates <b>while it's shared</b>.</li>
+<li>Your <b>connections are never shared</b>. If a shared setup uses your database, a teammate needs their own connection to that database.</li>
+</ul>
+</section>
+
+<section id="safe"><h2>7. Your data &amp; keys</h2>
+<ul>
+<li>Other analysts can't see your sources, connections or unshared configurations.</li>
+<li>Keys you enter for a connection are <b>encrypted on the server</b>. Your browser never stores them, and the database only holds the encrypted form.</li>
+<li>Retrivio <b>only reads</b> from your databases and APIs. It never changes or deletes data there.</li>
+<li>For safety, Retrivio refuses local and private network addresses (like <code>localhost</code> or <code>192.168.x.x</code>).</li>
+<li>Remove a connection under <b>Your connections</b> → <span class="k">Remove</span> (click twice). Its sources are removed with it.</li>
+</ul>
+<div class="warn">Only connect data you're allowed to use, and be careful with personal data (names, emails, addresses). The Philippine Data Privacy Act (RA 10173) applies.</div>
+</section>
+
+<section id="limits"><h2>8. Limits</h2>
+<div class="tw"><table>
+<tr><th>Limit</th><th>Value</th><th>What to do</th></tr>
+<tr><td>Uploaded file size</td><td>About 25 MB (around 150,000 rows of 6 columns)</td><td>Put bigger data in a database and connect it.</td></tr>
+<tr><td>Rows per request</td><td>Up to 10,000 (set in step 2)</td><td>Use filters to fetch only what you need.</td></tr>
+<tr><td>One data source response</td><td>50 MB, 30 seconds</td><td>Choose fewer fields or add a filter.</td></tr>
+<tr><td>Rows shown on screen</td><td>First 200 per table</td><td>Downloads always include every row.</td></tr>
+<tr><td>Joins</td><td>Inner and Left, one key field, extra sources join to source #1</td><td>For two-column keys, combine them into one column first.</td></tr>
+<tr><td>Your data source</td><td>Must be reachable from the internet</td><td>A database that only runs on your own laptop can't be reached.</td></tr>
+</table></div>
+</section>
+
+<section id="trouble"><h2>9. Problems &amp; fixes</h2>
+<div class="tw"><table>
+<tr><th>You see</th><th>What it means</th><th>What to do</th></tr>
+<tr><td>“Please confirm your email first”</td><td>You haven't clicked the link in the confirmation email.</td><td>Open the email (check Spam). If you can't find it, wait an hour and sign up again.</td></tr>
+<tr><td>“Too many sign-in attempts”</td><td>Several wrong passwords in a row.</td><td>Wait 10 minutes, or use <b>Forgot password?</b></td></tr>
+<tr><td>“Retrivio can't send more emails right now”</td><td>The hourly email limit was reached.</td><td>Try again in about an hour.</td></tr>
+<tr><td>“Your account can't use this server's shared database”</td><td>Your email isn't on the shared database's list.</td><td>Ask the admin to add your email, or connect your own data.</td></tr>
+<tr><td>“…local or private network…”</td><td>The address is <code>localhost</code> or a private network address.</td><td>Use an address that works from the internet.</td></tr>
+<tr><td>“…a connection that isn't yours (or was removed)”</td><td>A shared setup uses a teammate's connection.</td><td>Add your own connection to that database, then select its tables instead.</td></tr>
+<tr><td>“HTTP 401 / 403 from …”</td><td>The data source refused the key.</td><td>Check the key in Headers JSON, then remove and add the connection again.</td></tr>
+<tr><td>“Response is not a non-empty array…”</td><td>Retrivio can't find the list of records.</td><td>Fill in <b>Array path</b> (e.g. <code>data.items</code>).</td></tr>
+<tr><td>“…redirected to another address…”</td><td>The URL forwards somewhere else.</td><td>Open the URL in your browser and copy the final address.</td></tr>
+<tr><td>“…took longer than 30 seconds” / “larger than 50 MB”</td><td>Too much data in one request.</td><td>Fewer fields, a filter, or a lower row limit.</td></tr>
+<tr><td>“⚠ … date value(s) don't fit …”</td><td>Some dates don't match the chosen format.</td><td>Switch between MM/DD and DD/MM in step 5.</td></tr>
+<tr><td>0% match in step 4</td><td>The chosen key fields don't share values.</td><td>Pick other key fields, and keep <b>Trim whitespace</b> on.</td></tr>
+<tr><td>“Session expired” / sent back to sign-in</td><td>You were signed out.</td><td>Sign in again. Your work is saved in your account.</td></tr>
+<tr><td>Page looks old after an update</td><td>Your browser kept the old version.</td><td>Press <b>Ctrl+Shift+R</b>.</td></tr>
+</table></div>
+</section>
+
+<section id="faq"><h2>10. Questions</h2>
+<h3>Can I use Retrivio on my phone?</h3><p>Yes, it works in a mobile browser, but a computer is easier for big tables.</p>
+<h3>Does Retrivio change my database?</h3><p>No. It only reads.</p>
+<h3>Where is my uploaded file kept?</h3><p>In your account, so it's there next time you sign in. Remove the source to delete it.</p>
+<h3>Can a teammate edit my shared configuration?</h3><p>No. They can run it, or save their own copy.</p>
+<h3>Who do I ask for help or for access to the shared database?</h3><p>The person who runs Retrivio for your team (the admin).</p>
+</section>
+
+</article>
+</div>
+</body></html>

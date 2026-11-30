@@ -29,6 +29,7 @@ postgrest/        PostgREST (Docker) config for your own PostgreSQL database
 server/           Express server: index.js (hosting, /pg proxy), auth.js (accounts), api.js (saved work)
 supabase/         accounts.sql + connections.sql: tables + Row Level Security for analyst accounts and connections
 login.html        sign in / create account / reset password
+help.html         user guide for analysts (open to everyone at /help)
 ```
 
 Keep the folders together.

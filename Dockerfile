@@ -4,7 +4,7 @@ ENV NODE_ENV=production
 WORKDIR /app
 COPY server/package.json server/package-lock.json server/
 RUN cd server && npm ci --omit=dev
-COPY index.html login.html ./
+COPY index.html login.html help.html ./
 COPY css css
 COPY js js
 COPY assets assets

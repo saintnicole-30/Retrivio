@@ -60,6 +60,8 @@ app.get("/health/db", async (req, res) => {
 // Public files needed by the sign-in page
 app.use("/assets", express.static(path.join(ROOT, "assets")));
 app.use("/css", express.static(path.join(ROOT, "css")));
+// User guide: open to everyone, so people can read it before signing up
+app.get(["/help", "/help.html"], (req, res) => res.sendFile(path.join(ROOT, "help.html")));
 
 // ---------- Sign-in ----------
 let canUsePg = async () => true;
