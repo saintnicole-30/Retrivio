@@ -37,6 +37,26 @@ app.use((req, res, next) => {
 
 app.get("/health", (req, res) => res.json({ ok: true }));
 
+// Keep-alive + monitoring: runs one tiny query on the database (supabase/keepalive.sql), so Supabase's free plan
+// sees activity and doesn't pause the project. An outside scheduler (cron-job.org) opens this every few hours;
+// it answers 503 when the database can't be reached, so the scheduler can email an alert.
+// Public on purpose (schedulers can't sign in); the database is queried at most once a minute.
+let lastPing = { at: 0, ok: false };
+app.get("/health/db", async (req, res) => {
+  if (Date.now() - lastPing.at > 60e3) {
+    try {
+      const r = await fetch(POSTGREST_URL + "/rpc/retrivio_ping", { headers: POSTGREST_HEADERS, signal: AbortSignal.timeout(20000) });
+      lastPing = { at: Date.now(), ok: r.ok };
+      if (!r.ok) console.error("keep-alive ping failed: HTTP", r.status);
+    } catch (e) {
+      lastPing = { at: Date.now(), ok: false };
+      console.error("keep-alive ping failed:", e.cause?.code || e.message);
+    }
+  }
+  res.set("Cache-Control", "no-store").status(lastPing.ok ? 200 : 503)
+    .json({ ok: lastPing.ok, database: lastPing.ok ? "reachable" : "not reachable", checked: new Date(lastPing.at).toISOString() });
+});
+
 // Public files needed by the sign-in page
 app.use("/assets", express.static(path.join(ROOT, "assets")));
 app.use("/css", express.static(path.join(ROOT, "css")));

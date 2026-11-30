@@ -61,6 +61,11 @@ The web app is ready for Render, and the `Dockerfile` also works on Railway, Fly
 
 The free Render plan sleeps after 15 minutes idle, so the first visit after that takes ~30–60 s.
 
+**Keep-alive / monitoring.** Supabase's free plan pauses a project after about a week without activity. Run
+`supabase/keepalive.sql` once, then let a free scheduler such as cron-job.org open `https://<your app>/health/db`
+every 12 hours. Each call runs one tiny query (at most once a minute), so the project never counts as idle. It answers
+`503` when the database can't be reached, so the scheduler can email you.
+
 ## Analyst accounts (Supabase Auth)
 Each analyst signs up with email + password. Their sources and saved configurations are stored in their account
 (any computer, any browser), private by default; a configuration can be **shared with the team**.
