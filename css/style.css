@@ -37,3 +37,4 @@ select,input[type=text],input[type=number],textarea{font:inherit;padding:8px 10p
 a{color:var(--ac)}.empty .btn{margin-left:4px}.empty{text-align:center;padding:26px;color:var(--mu);border:1.5px dashed var(--bd);border-radius:12px}
 #toast{position:fixed;bottom:84px;left:50%;transform:translateX(-50%);background:var(--tx);color:var(--bg);padding:9px 16px;border-radius:10px;opacity:0;transition:.25s;pointer-events:none;z-index:9}#toast.on{opacity:1}
 @media(max-width:640px){.map{grid-template-columns:1fr}.map span,.tagl{display:none}}
+.me{display:flex;align-items:center;gap:8px;white-space:nowrap}.me .hint{max-width:28ch;overflow:hidden;text-overflow:ellipsis}@media(max-width:640px){.me .hint{display:none}}

@@ -4,11 +4,11 @@ ENV NODE_ENV=production
 WORKDIR /app
 COPY server/package.json server/package-lock.json server/
 RUN cd server && npm ci --omit=dev
-COPY index.html ./
+COPY index.html login.html ./
 COPY css css
 COPY js js
 COPY assets assets
-COPY server/index.js server/
+COPY server/*.js server/
 USER node
 EXPOSE 8080
 CMD ["node", "server/index.js"]

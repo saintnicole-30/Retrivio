@@ -7,7 +7,7 @@ services:
     plan: free
     healthCheckPath: /health
     envVars:
-      - key: APP_PASSWORD        # password people type to open the app
+      - key: PG_ALLOWED_EMAILS   # accounts that may read the shared database via /pg, comma-separated ("*" = everyone)
         sync: false
       - key: POSTGREST_URL       # your PostgREST / Supabase REST URL, e.g. https://xxxx.supabase.co/rest/v1
         sync: false

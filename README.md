@@ -26,7 +26,9 @@ js/core.js        Retrivio core: parsers, PostgREST/REST/file adapters, cleaning
 js/app.js         UI: the 7-step workflow
 assets/           logo + favicon
 postgrest/        PostgREST (Docker) config for your own PostgreSQL database
-server/           Express server (index.js): static hosting, local SheetJS, /pg PostgREST proxy
+server/           Express server: index.js (hosting, /pg proxy), auth.js (accounts), api.js (saved work)
+supabase/         accounts.sql: tables + Row Level Security for analyst accounts
+login.html        sign in / create account / reset password
 ```
 
 Keep the folders together.
@@ -51,12 +53,30 @@ The web app is ready for Render, and the `Dockerfile` also works on Railway, Fly
 1. Push this folder to a GitHub repo. `.gitignore` keeps `.env` and `node_modules` out.
 2. Render → **New → Blueprint** → pick the repo (it reads `render.yaml`).
 3. Set the environment variables:
-   - `APP_PASSWORD`: **required before sharing**. Visitors get a sign-in page. `/logout` signs out.
-   - `POSTGREST_URL`: a PostgREST the internet can reach (not `localhost`). Use a hosted database such as Supabase, or PostgREST on a server.
-   - `POSTGREST_HEADERS`: optional secret headers as JSON, e.g. `{"apikey":"..."}`. They are added on the server and never reach the browser.
+   - `POSTGREST_URL`: a PostgREST the internet can reach (not `localhost`), e.g. `https://<ref>.supabase.co/rest/v1`.
+   - `SUPABASE_SECRET_KEY`: Supabase secret key. With a Supabase URL this switches on **analyst accounts** (below).
+   - `PG_ALLOWED_EMAILS`: who may read the shared database through `/pg` (comma-separated, `*` = every account).
+   - Without Supabase: `APP_PASSWORD` gives one shared password instead, and `POSTGREST_HEADERS` (JSON) adds secret headers.
 4. You get `https://retrivio-xxxx.onrender.com`. For your own domain: buy one (Namecheap, Cloudflare, Porkbun…), then Render → Settings → **Custom Domains** → add it and create the DNS record Render shows. HTTPS is automatic.
 
-The free Render plan sleeps after 15 minutes idle, so the first visit after that takes ~30–60 s. Saved configurations and added sources live in each person's browser, not on the server.
+The free Render plan sleeps after 15 minutes idle, so the first visit after that takes ~30–60 s.
+
+## Analyst accounts (Supabase Auth)
+Each analyst signs up with email + password. Their sources and saved configurations are stored in their account
+(any computer, any browser), private by default; a configuration can be **shared with the team**.
+
+One-time setup:
+1. Run `supabase/accounts.sql` in the Supabase SQL Editor. It creates `retrivio_sources` and `retrivio_configs` with Row Level Security.
+2. Supabase → Authentication → **URL Configuration**: Site URL = your app address; add `<app address>/auth/callback` (and `http://localhost:8080/auth/callback` for local testing) to Redirect URLs.
+3. Supabase → Authentication → **Emails → SMTP Settings**: add your own email sender (e.g. Resend, Brevo, Gmail). Supabase's built-in sender is for testing only and sends very few emails.
+4. Set `PG_ALLOWED_EMAILS` to the accounts that may read the shared database.
+
+How it is secured:
+- Sign-in happens on the server; the browser only holds HttpOnly cookies (page scripts can't read the tokens).
+- Storage calls run with the analyst's own token, so the database's RLS decides what each one sees or changes.
+- `/pg` only serves confirmed emails in `PG_ALLOWED_EMAILS`; Retrivio's own tables are hidden from it.
+- Shared configurations include copies of their sources so teammates can run them, but API keys in headers are never shared.
+- Work saved in a browser before accounts existed is offered for import once ("Move to my account").
 
 ## Other sources
 - **REST API**: any endpoint that returns a JSON array. Set the array path if it's nested, e.g. `data.items`.

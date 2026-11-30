@@ -8,10 +8,43 @@ const esc=x=>String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&
 const js=x=>esc(JSON.stringify(String(x)));/* safe string literal inside an onclick="" attribute */
 let toastT;const toast=(m,ms)=>{const t=$("#toast");t.textContent=m;t.className="on";clearTimeout(toastT);toastT=setTimeout(()=>t.className="",ms||Math.max(2400,Math.min(7000,m.length*45)))};
 const LS={get(k,d){try{return JSON.parse(localStorage.getItem(k)||"null")??d}catch(e){return d}},set(k,x){try{localStorage.setItem(k,JSON.stringify(x));return true}catch(e){return false}}};
-S.sources=LS.get("retrivio_sources",[]);S.saved=LS.get("retrivio_saved",[]);
-/* Drop sample sources (and configs using them) left over from the old demo */
-{const demo=s=>/^file_sample_/.test(s.id);if(S.sources.some(demo)){S.sources=S.sources.filter(s=>!demo(s));S.saved=S.saved.filter(c=>!(c.sel||[]).some(id=>/^file_sample_/.test(id)));try{localStorage.setItem("retrivio_sources",JSON.stringify(S.sources));localStorage.setItem("retrivio_saved",JSON.stringify(S.saved))}catch(e){}}}
-const persist=()=>{const ok=LS.set("retrivio_sources",S.sources)&LS.set("retrivio_saved",S.saved);if(!ok)toast("Browser storage is full: this works now, but large uploaded files will be gone after a reload. Remove unused file sources, or load big data through PostgREST.",9000);return ok};
+/* ---------- Storage: the analyst's account (server with accounts) or this browser (otherwise) ---------- */
+const API={on:false,me:null,async call(method,path,body){
+ const r=await fetch("/api"+path,{method,headers:body?{"Content-Type":"application/json"}:{},body:body?JSON.stringify(body):undefined});
+ const j=await r.json().catch(()=>({}));
+ if(r.status==401){toast("Your session ended. Taking you to sign in…");setTimeout(()=>location.href="/login",1500)}
+ if(!r.ok)throw Error(j.message||"Server error "+r.status);return j}};
+const persist=()=>{if(API.on)return true;const ok=LS.set("retrivio_sources",S.sources)&LS.set("retrivio_saved",S.saved);if(!ok)toast("Browser storage is full: this works now, but large uploaded files will be gone after a reload. Remove unused file sources, or load big data through PostgREST.",9000);return ok};
+const fromServerCfg=r=>({...r.body,n:r.name,id:r.id,shared:r.shared,mine:r.mine,by:r.owner_email,at:r.created_at});
+const rekey=(o,map)=>Object.fromEntries(Object.entries(o||{}).map(([k,x])=>[map[k]||k,x]));
+/* Copy of a source stored inside a saved configuration, so teammates can open it. API keys in headers are never shared. */
+const snapshot=s=>({id:s.id,name:s.name,type:s.type,cfg:{...(s.cfg||{}),headers:undefined},cols:s.cols,rows:s.rows||null});
+async function addSource(s){
+ if(API.on){const row=await API.call("POST","/sources",{name:s.name,type:s.type,cfg:s.cfg||{},cols:s.cols||[],rows:s.rows||null});S.sources.push(row);return row}
+ s.id=slug(s.id||s.type+"_"+s.name);if(S.sources.some(x=>x.id==s.id))s.id+="_"+Date.now()%100000;S.sources.push(s);persist();return s}
+async function init(){
+ if(location.protocol.startsWith("http")){try{const r=await fetch("/api/me");const j=r.ok?await r.json():{};if(j.email){API.me=j;API.on=true}}catch(e){}}
+ if(API.on){
+  document.querySelector("header").insertAdjacentHTML("beforeend",`<span class="me"><span class="hint" style="margin:0">${esc(API.me.email)}</span> <a class="btn g s" href="/logout">Sign out</a></span>`);
+  try{const[src,cf]=await Promise.all([API.call("GET","/sources"),API.call("GET","/configs")]);S.sources=src;S.saved=cf.map(fromServerCfg)}
+  catch(e){toast("Could not load your saved work: "+e.message,8000)}
+ }else{
+  S.sources=LS.get("retrivio_sources",[]);S.saved=LS.get("retrivio_saved",[]);
+  /* Drop sample sources (and configs using them) left over from the old demo */
+  const demo=s=>/^file_sample_/.test(s.id);if(S.sources.some(demo)){S.sources=S.sources.filter(s=>!demo(s));S.saved=S.saved.filter(c=>!(c.sel||[]).some(id=>/^file_sample_/.test(id)));persist()}
+ }
+ draw()}
+/* Work saved in this browser before accounts existed: offer to move it into the account once */
+const localWork=()=>{if(!API.on||S.hideImport||LS.get("retrivio_imported_"+API.me.email,0))return null;
+ const s=LS.get("retrivio_sources",[]).filter(x=>!/^file_sample_/.test(x.id)),c=LS.get("retrivio_saved",[]);return s.length||c.length?{s,c}:null};
+async function importLocal(){const w=localWork();if(!w)return;const map={};let nc=0;S.busy=1;draw();
+ try{for(const s of w.s){const n=await addSource({name:s.name,type:s.type,cfg:s.cfg,cols:s.cols,rows:s.rows});map[s.id]=n.id}
+  for(const c of w.c){if(!(c.sel||[]).length||c.sel.some(id=>!map[id]))continue;
+   const{n,at,...rest}=c,body={...rest,sel:c.sel.map(id=>map[id]),cols:rekey(c.cols,map),maps:rekey(c.maps,map),flt:rekey(c.flt,map)};
+   body.sources=body.sel.map(id=>snapshot(sr(id)));S.saved.push(fromServerCfg(await API.call("POST","/configs",{name:n||"Imported configuration",body})));nc++}
+  LS.set("retrivio_imported_"+API.me.email,1);toast(`Moved ${w.s.length} source(s) and ${nc} configuration(s) into your account.`)}
+ catch(e){toast("Import stopped: "+e.message,8000)}
+ S.busy=0;draw()}
 /* Served by the Express server: use its same-origin /pg proxy. Opened as a file: talk to PostgREST directly. */
 const PG_DEFAULT=location.protocol.startsWith("http")?location.origin+"/pg":"http://localhost:3000";
 const TYPE={postgrest:"PostgREST",rest:"REST API",file:"File"};
@@ -32,34 +65,36 @@ function chrome(){$("#sv").textContent=S.view=="saved"?"← Back to workflow":`�
 
 /* ---------- Step 1: sources ---------- */
 function addForm(){const T=S.tab,tabs=Object.keys(TYPE).map(k=>`<button class="${T==k?"on":""}" onclick="S.tab='${k}';draw()">${TYPE[k]}</button>`).join("");
- const f={postgrest:`<p class="hint">Enter your PostgREST base URL. Retrivio reads its OpenAPI description and lists every exposed table.</p><div class="row"><input id="pu" type="text" value="${esc(PG_DEFAULT)}"><button class="btn" onclick="addPg()" ${S.busy?"disabled":""}>${S.busy?"Connecting…":"Connect &amp; discover tables"}</button></div><div class="row"><input id="ph" type="text" placeholder='Headers JSON, e.g. {"Authorization":"Bearer <JWT>"} (optional)'></div>`,
+ const pgOff=API.on&&!API.me.pgAllowed;
+ const f={postgrest:`<p class="hint">Enter your PostgREST base URL. Retrivio reads its OpenAPI description and lists every exposed table.</p>${pgOff?`<p class="hint" style="color:#a15c00">Your account can't use this server's shared database. Enter your own PostgREST URL, or ask the admin to add your email.</p>`:""}<div class="row"><input id="pu" type="text" value="${esc(pgOff?"":PG_DEFAULT)}" placeholder="https://your-project.supabase.co/rest/v1"><button class="btn" onclick="addPg()" ${S.busy?"disabled":""}>${S.busy?"Connecting…":"Connect &amp; discover tables"}</button></div><div class="row"><input id="ph" type="text" placeholder='Headers JSON, e.g. {"Authorization":"Bearer <JWT>"} (optional)'></div>`,
  rest:`<p class="hint">Any REST endpoint that returns JSON records.</p><div class="row"><input id="ru" type="text" placeholder="https://api.example.com/records"><input id="rn" type="text" placeholder="Name"></div><div class="row"><input id="rp" type="text" placeholder="Array path, e.g. data.items (optional)"><input id="rh" type="text" placeholder='Headers JSON, e.g. {"Authorization":"Bearer …"} (optional)'></div><button class="btn" onclick="addRest()" ${S.busy?"disabled":""}>${S.busy?"Testing…":"Test &amp; add"}</button>`,
  file:`<p class="hint">Upload a CSV, JSON or Excel (.xlsx / .xls) file, or paste CSV/JSON text.</p><div class="row"><input type="file" accept=".csv,.json,.txt,.xlsx,.xls" onchange="readF(this)"><input id="fn" type="text" placeholder="Source name"></div>${S.pendingFile?`<div class="row"><span class="tag ok">Excel loaded: ${esc(S.pendingFile.file)}</span>${S.pendingFile.sheetNames.length>1?`<label class="hint" style="margin:0">Sheet <select id="fs" onchange="pickSheet(this.value)">${S.pendingFile.sheetNames.map(n=>`<option ${n==S.pendingFile.sheetName?"selected":""}>${esc(n)}</option>`).join("")}</select></label>`:""}<span class="tag">${S.pendingFile.rows.length} rows · ${S.pendingFile.cols.length} fields</span><button class="btn g s" onclick="S.pendingFile=null;draw()">Clear</button></div>`:`<textarea id="ft" rows="4" style="width:100%;font:12.5px ui-monospace,monospace" placeholder="Paste CSV or JSON"></textarea>`}<div class="row"><button class="btn" onclick="addFile()">Add source</button></div>`}[T];
  return `<div class="card"><h3>Add a data source</h3><div class="tabs">${tabs}</div>${f}</div>`}
-function p0(){return `<h1>Select data sources</h1><p class="lead">Connect your own sources, then pick two or more to combine.</p>
+function p0(){const w=localWork();return `<h1>Select data sources</h1><p class="lead">Connect your own sources, then pick two or more to combine.</p>
+${w?`<div class="card"><b>Saved in this browser</b><p class="hint">${w.s.length} source(s) and ${w.c.length} configuration(s) from before accounts are still in this browser. Move them into your account so they're available on any computer.</p><div class="row"><button class="btn" onclick="importLocal()" ${S.busy?"disabled":""}>${S.busy?"Moving…":"Move to my account"}</button><button class="btn g" onclick="S.hideImport=1;draw()">Not now</button></div></div>`:""}
 ${S.sources.length?`<div class="grid">${S.sources.map(s=>`<div class="src ${S.sel.includes(s.id)?"sel":""}" onclick="pick(${js(s.id)})"><div class="ck">${S.sel.includes(s.id)?(S.sel.indexOf(s.id)+1):""}</div><b>${esc(s.name)}</b><div class="hint" style="margin:2px 0 8px;word-break:break-all">${esc(s.type=="postgrest"?s.cfg.base:s.type=="rest"?s.cfg.url:"Uploaded file")}</div><span class="tag ok">${TYPE[s.type]}</span><span class="tag">${s.cols.length} fields</span>${s.rows?`<span class="tag">${s.rows.length} rows</span>`:""}<button class="btn g s" onclick="event.stopPropagation();rm(${js(s.id)})">Remove</button></div>`).join("")}</div>
 ${S.sel.length?`<p class="hint" style="margin-top:10px">Selection order matters: source #1 is the base table, every other source is joined onto it.</p>`:""}`:`<div class="empty">No data sources yet. Connect your PostgREST database, a REST API, or upload a file below.</div>`}
 <div style="height:14px"></div>${addForm()}`}
 function pick(id){const i=S.sel.indexOf(id);i>=0?S.sel.splice(i,1):S.sel.push(id);S.sel.forEach(x=>S.cols[x]=S.cols[x]||[...sr(x).cols]);S.raw={};S.err={};draw()}
-function rm(id){S.sources=S.sources.filter(x=>x.id!=id);S.sel=S.sel.filter(x=>x!=id);delete S.cols[id];delete S.flt[id];delete S.maps[id];S.raw={};persist();draw()}
+async function rm(id){if(API.on){try{await API.call("DELETE","/sources/"+encodeURIComponent(id))}catch(e){return toast("Could not remove: "+e.message)}}
+ S.sources=S.sources.filter(x=>x.id!=id);S.sel=S.sel.filter(x=>x!=id);delete S.cols[id];delete S.flt[id];delete S.maps[id];S.raw={};persist();draw()}
 const slug=x=>String(x).toLowerCase().replace(/\W+/g,"_").replace(/^_|_$/g,"")||"src";
-function add(s){s.id=slug(s.id);if(S.sources.some(x=>x.id==s.id))s.id+="_"+Date.now()%100000;S.sources.push(s);return s}
 const clr=(...ids)=>ids.forEach(id=>{const e=$("#"+id);if(e)e.value=""});
 const parseHeaders=id=>{const t=v(id);if(!t)return undefined;const h=JSON.parse(t);if(!h||typeof h!="object"||Array.isArray(h))throw Error();return h};
 async function busy(fn){S.busy=1;draw();try{await fn()}finally{S.busy=0;draw()}}
 async function addPg(){const base=v("pu").replace(/\/+$/,"");if(!base)return toast("Enter the PostgREST base URL");let headers;try{headers=parseHeaders("ph")}catch(e){return toast("Headers must be a JSON object")}
- await busy(async()=>{try{const t=await Core.adapters.postgrest.discover(base,headers);let n=0;t.forEach(x=>{if(!S.sources.some(s=>s.type=="postgrest"&&s.cfg.base==base&&s.cfg.table==x.table)){add({id:"pg_"+x.table,name:x.table,type:"postgrest",cfg:{base,table:x.table,headers},cols:x.cols});n++}});persist();toast(`Connected. ${n} new table(s) added`)}catch(e){toast(e.message)}})}
+ await busy(async()=>{try{const t=await Core.adapters.postgrest.discover(base,headers);let n=0;for(const x of t){if(!S.sources.some(s=>s.type=="postgrest"&&s.cfg.base==base&&s.cfg.table==x.table)){await addSource({id:"pg_"+x.table,name:x.table,type:"postgrest",cfg:{base,table:x.table,headers},cols:x.cols});n++}}toast(`Connected. ${n} new table(s) added`)}catch(e){toast(e.message)}})}
 async function addRest(){const u=v("ru");if(!u)return toast("Enter the endpoint URL");try{new URL(u)}catch(e){return toast("That is not a valid URL")}let h;try{h=parseHeaders("rh")}catch(e){return toast("Headers must be a JSON object")}const name=v("rn"),path=v("rp");
- await busy(async()=>{try{const cfg={url:u,path,headers:h},d=await Core.adapters.rest.discover(cfg);add({id:"rest_"+(name||Date.now()%100000),name:name||new URL(u).pathname.split("/").filter(Boolean).pop()||"rest_source",type:"rest",cfg,cols:d.cols});clr("ru","rn","rp","rh");persist();toast("Source added")}catch(e){toast(e.message)}})}
+ await busy(async()=>{try{const cfg={url:u,path,headers:h},d=await Core.adapters.rest.discover(cfg);await addSource({id:"rest_"+(name||Date.now()%100000),name:name||new URL(u).pathname.split("/").filter(Boolean).pop()||"rest_source",type:"rest",cfg,cols:d.cols});clr("ru","rn","rp","rh");toast("Source added")}catch(e){toast(e.message)}})}
 let excelBuf=null;
 function readF(i){const f=i.files[0];if(!f)return;const isX=/\.xlsx?$/i.test(f.name),r=new FileReader(),nm=f.name.replace(/\.\w+$/,"");
  r.onload=()=>{if(isX){try{excelBuf=r.result;const d=Core.parseExcel(excelBuf);S.pendingFile={file:f.name,...d};draw();if(!v("fn"))$("#fn").value=nm}catch(e){S.pendingFile=null;toast("Could not read Excel file: "+e.message)}}
   else{S.pendingFile=null;if(!$("#ft"))draw();$("#ft").value=r.result;if(!v("fn"))$("#fn").value=nm}};
  isX?r.readAsArrayBuffer(f):r.readAsText(f)}
 function pickSheet(n){try{const nm=v("fn"),d=Core.parseExcel(excelBuf,{sheetName:n});S.pendingFile={file:S.pendingFile.file,...d};draw();$("#fn").value=nm}catch(e){toast(e.message)}}
-function addFile(){try{const n=v("fn")||(S.pendingFile?S.pendingFile.file.replace(/\.\w+$/,""):"file_source");let d;
- if(S.pendingFile)d=S.pendingFile;else{const t=v("ft");if(!t)return toast("Choose a file or paste data");d=Core.parseData(t)}
- add({id:"file_"+n,name:n,type:"file",cfg:{},cols:d.cols,rows:d.rows});S.pendingFile=null;excelBuf=null;clr("fn","ft");persist();toast("Source added");draw()}catch(e){toast("Could not read data: "+e.message)}}
+async function addFile(){let d,n;try{n=v("fn")||(S.pendingFile?S.pendingFile.file.replace(/\.\w+$/,""):"file_source");
+ if(S.pendingFile)d=S.pendingFile;else{const t=v("ft");if(!t)return toast("Choose a file or paste data");d=Core.parseData(t)}}catch(e){return toast("Could not read data: "+e.message)}
+ await busy(async()=>{try{await addSource({id:"file_"+n,name:n,type:"file",cfg:{},cols:d.cols,rows:d.rows});S.pendingFile=null;excelBuf=null;clr("fn","ft");toast("Source added")}catch(e){toast("Could not save the file: "+e.message)}})}
 
 /* ---------- Step 2: request ---------- */
 const OPS=[["eq","equals"],["neq","not equal"],["gt","greater than"],["gte","greater or equal"],["lt","less than"],["lte","less or equal"],["ilike","contains"]];
@@ -112,9 +147,27 @@ const copy=(txt,msg)=>navigator.clipboard.writeText(txt).then(()=>toast(msg),()=
 function p6(){const r=integ();return `<h1>Save &amp; export</h1><p class="lead">Save this setup to rerun it later, then export the integrated output.</p>
 <div class="card"><h3>Reusable configuration</h3><div class="row"><input id="cn" type="text" placeholder="e.g. Customer Sales Report"><button class="btn" onclick="save()">Save configuration</button></div><div class="code">${esc(JSON.stringify(cfg(),null,1))}</div></div>
 <div class="card"><h3>Integrated output · ${r.rows.length} rows</h3><div class="row"><button class="btn" onclick="exp('csv')">Download CSV</button><button class="btn g" onclick="exp('json')">Download JSON</button>${typeof XLSX!="undefined"?`<button class="btn g" onclick="exp('xlsx')">Download Excel</button>`:""}<button class="btn g" onclick="copy(Core.toCSV(integ().rows,integ().cols),'CSV copied')">Copy CSV</button><button class="btn g" onclick="copy(JSON.stringify(integ().rows,null,1),'JSON copied')">Copy JSON</button></div>${tbl(r.rows,r.cols)}</div>`}
-function save(){const n=v("cn");if(!n)return toast("Enter a configuration name");const c=JSON.parse(JSON.stringify({sel:S.sel,cols:S.cols,tf:S.tf,maps:S.maps,flt:S.flt}));S.saved.push({n,...c,join:S.join,limit:S.limit,c:cfg(),at:new Date().toISOString()});persist();toast("Configuration saved");chrome()}
-function saved(){return `<h1>Saved configurations</h1><p class="lead">Re-run a stored setup in one click. Saved in this browser.</p>${S.saved.length?S.saved.map((s,i)=>`<div class="card row" style="justify-content:space-between"><div><b>${esc(s.n)}</b><div class="hint" style="margin:0">${esc(s.c.sources.map(x=>x.source).join(" + "))} · ${esc(s.join)} join · ${s.c.transforms.length} transforms${s.at?" · "+esc(new Date(s.at).toLocaleString()):""}</div></div><span><button class="btn" onclick="load(${i})">Load &amp; run</button> <button class="btn g" onclick="S.saved.splice(${i},1);persist();draw()">Delete</button></span></div>`).join(""):`<div class="empty">Nothing saved yet. Finish the workflow and save one in step 7.</div>`}`}
-async function load(i){const s=JSON.parse(JSON.stringify(S.saved[i]));if(s.sel.some(x=>!sr(x)))return toast("A source in this configuration was removed");
+async function save(){const n=v("cn");if(!n)return toast("Enter a configuration name");
+ const body=JSON.parse(JSON.stringify({sel:S.sel,cols:S.cols,tf:S.tf,maps:S.maps,flt:S.flt,join:S.join,limit:S.limit,c:cfg()}));
+ if(API.on){body.sources=S.sel.map(id=>snapshot(sr(id)));try{S.saved.push(fromServerCfg(await API.call("POST","/configs",{name:n,body})))}catch(e){return toast("Could not save: "+e.message)}}
+ else{S.saved.push({n,...body,at:new Date().toISOString()});persist()}
+ clr("cn");toast(API.on?"Configuration saved to your account":"Configuration saved");chrome()}
+async function shareCfg(i){const c=S.saved[i];try{const r=await API.call("PATCH","/configs/"+c.id,{shared:!c.shared});c.shared=r.shared;toast(c.shared?"Shared with your team":"No longer shared");draw()}catch(e){toast(e.message)}}
+async function delCfg(i){const c=S.saved[i];if(API.on){try{await API.call("DELETE","/configs/"+c.id)}catch(e){return toast(e.message)}}S.saved.splice(i,1);persist();draw()}
+function cfgCard(s,i){const mine=!API.on||s.mine;return `<div class="card row" style="justify-content:space-between"><div><b>${esc(s.n)}</b>${API.on&&mine&&s.shared?` <span class="tag ok">Shared with team</span>`:""}<div class="hint" style="margin:0">${esc((s.c?.sources||[]).map(x=>x.source).join(" + "))} · ${esc(s.join)} join · ${(s.c?.transforms||[]).length} transforms${!mine&&s.by?" · by "+esc(s.by):""}${s.at?" · "+esc(new Date(s.at).toLocaleString()):""}</div></div><span><button class="btn" onclick="load(${i})">Load &amp; run</button>${API.on&&mine?` <button class="btn g" onclick="shareCfg(${i})">${s.shared?"Stop sharing":"Share with team"}</button>`:""}${mine?` <button class="btn g" onclick="delCfg(${i})">Delete</button>`:""}</span></div>`}
+function saved(){const idx=S.saved.map((s,i)=>[s,i]),mine=idx.filter(([s])=>!API.on||s.mine),team=idx.filter(([s])=>API.on&&!s.mine);
+ return `<h1>Saved configurations</h1><p class="lead">Re-run a stored setup in one click. ${API.on?"Saved in your account. Share one and every teammate can run it.":"Saved in this browser."}</p>
+${mine.length?mine.map(([s,i])=>cfgCard(s,i)).join(""):`<div class="empty">Nothing saved yet. Finish the workflow and save one in step 7.</div>`}
+${API.on?`<h3 style="margin-top:22px">Shared by teammates</h3>${team.length?team.map(([s,i])=>cfgCard(s,i)).join(""):`<p class="hint">No shared configurations yet.</p>`}`:""}`}
+/* Sources the configuration needs but this analyst doesn't have (a teammate's config): add copies from its snapshot. */
+const sameSource=x=>S.sources.find(s=>s.type==x.type&&s.name==x.name&&JSON.stringify({...(s.cfg||{}),headers:undefined})==JSON.stringify(x.cfg||{})&&(x.type!="file"||(s.rows||[]).length==(x.rows||[]).length));
+async function load(i){const s=JSON.parse(JSON.stringify(S.saved[i])),missing=s.sel.filter(x=>!sr(x));
+ if(missing.length){if(!s.sources)return toast("A source in this configuration was removed");const map={};let added=0;
+  try{for(const id of missing){const snap=s.sources.find(x=>x.id==id);if(!snap)return toast("A source in this configuration was removed");
+   const have=sameSource(snap);map[id]=have?have.id:(added++,(await addSource({name:snap.name,type:snap.type,cfg:snap.cfg,cols:snap.cols,rows:snap.rows})).id)}}
+  catch(e){return toast("Could not add the configuration's sources: "+e.message)}
+  s.sel=s.sel.map(x=>map[x]||x);s.cols=rekey(s.cols,map);s.maps=rekey(s.maps,map);s.flt=rekey(s.flt,map);
+  if(added)toast(`Added ${added} source(s) from this configuration to your list.`)}
  Object.assign(S,{sel:s.sel,cols:s.cols,tf:{...TF0,...s.tf},maps:s.maps||{},join:s.join,limit:s.limit,flt:s.flt||{},view:"flow",step:2});await fetchAll();if(got()){S.done=6;go(5)}else go(2)}
 function exp(kind){try{const r=integ();let blob,name="retrivio_output.";
  if(kind=="xlsx"){const ws=XLSX.utils.json_to_sheet(r.rows,{header:r.cols}),wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,"Integrated");return XLSX.writeFile(wb,name+"xlsx")}
@@ -127,4 +180,4 @@ function draw(){
  if(S.view=="flow"&&!canGo(S.step))S.step=0;
  chrome();$("#main").innerHTML=S.view=="saved"?saved():[p0,p1,p2,p3,p4,p5,p6][S.step]();
  keep.forEach(([id,x])=>{const e=$("#"+id);if(e&&x!=null&&x!=="")e.value=x})}
-draw();
+init();
