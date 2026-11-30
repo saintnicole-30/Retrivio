@@ -40,7 +40,12 @@ module.exports = function createAuth({ SB, KEY, PG_ALLOWED, APP_URL }) {
       headers: { apikey: KEY, "Content-Type": "application/json", ...(token ? { Authorization: "Bearer " + token } : {}) },
       body: body ? JSON.stringify(body) : undefined,
     }).then(async r => ({ status: r.status, body: await r.json().catch(() => ({})) }));
-  const authError = b => b.msg || b.error_description || b.message || b.error || "Something went wrong. Please try again.";
+  const authError = b => {
+    const m = b.msg || b.error_description || b.message || b.error || "";
+    if (/rate limit/i.test(m) || b.error_code === "over_email_send_rate_limit")
+      return "Retrivio can't send more emails right now (hourly email limit). Please try again in about an hour.";
+    return m || "Something went wrong. Please try again.";
+  };
 
   // ---------- cookies ----------
   const readCookie = (req, name) =>
