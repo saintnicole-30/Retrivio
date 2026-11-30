@@ -27,7 +27,7 @@ js/app.js         UI: the 7-step workflow
 assets/           logo + favicon
 postgrest/        PostgREST (Docker) config for your own PostgreSQL database
 server/           Express server: index.js (hosting, /pg proxy), auth.js (accounts), api.js (saved work)
-supabase/         accounts.sql: tables + Row Level Security for analyst accounts
+supabase/         accounts.sql + connections.sql: tables + Row Level Security for analyst accounts and connections
 login.html        sign in / create account / reset password
 ```
 
@@ -70,6 +70,12 @@ One-time setup:
 2. Supabase → Authentication → **URL Configuration**: Site URL = your app address; add `<app address>/auth/callback` (and `http://localhost:8080/auth/callback` for local testing) to Redirect URLs.
 3. Supabase → Authentication → **Emails → SMTP Settings**: add your own email sender (e.g. Resend, Brevo, Gmail). Supabase's built-in sender is for testing only and sends very few emails.
 4. Set `PG_ALLOWED_EMAILS` to the accounts that may read the shared database.
+
+Own connections (Phase 2): in the PostgREST and REST API tabs, any address other than this server's `/pg` is saved as
+the analyst's **secure connection** (`supabase/connections.sql`). Keys are encrypted with AES-256-GCM using `CONNECTIONS_SECRET`
+(bound to the owner's id) before they reach the database; requests go through the server at `/c/<id>` (read-only), so
+keys never reach the browser and CORS does not matter. The server refuses localhost, private and cloud-metadata addresses
+(checked at connect time) and never follows redirects. Set `ALLOW_PRIVATE_CONNECTIONS=1` only on a trusted internal server.
 
 How it is secured:
 - Sign-in happens on the server; the browser only holds HttpOnly cookies (page scripts can't read the tokens).

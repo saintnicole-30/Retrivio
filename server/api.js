@@ -3,7 +3,7 @@
 // see or change (see supabase/accounts.sql). The server adds no extra access of its own.
 const express = require("express");
 
-module.exports = function createApi({ SB, KEY, canUsePg, sameOrigin }) {
+module.exports = function createApi({ SB, KEY, canUsePg, sameOrigin, connections = false }) {
   const router = express.Router();
   const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   const TYPES = new Set(["postgrest", "rest", "file"]);
@@ -32,7 +32,7 @@ module.exports = function createApi({ SB, KEY, canUsePg, sameOrigin }) {
   router.use(sameOrigin);
   router.use(express.json({ limit: "25mb" })); // uploaded files are stored with their rows
 
-  router.get("/me", route(async req => ({ email: req.user.email, pgAllowed: await canUsePg(req.user.session) })));
+  router.get("/me", route(async req => ({ email: req.user.email, pgAllowed: await canUsePg(req.user.session), connections })));
 
   // ---------- sources ----------
   router.get("/sources", route(req => db(req, "/retrivio_sources?select=id,name,type,cfg,cols,rows,created_at&order=created_at")));

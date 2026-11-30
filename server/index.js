@@ -51,7 +51,14 @@ if (ACCOUNTS) {
   app.use(auth.router);
   app.use(auth.requireUser);
   canUsePg = req => auth.canUsePg(req.user.session);
-  app.use("/api", require("./api")({ SB, KEY: SECRET, canUsePg: s => auth.canUsePg(s), sameOrigin: auth.sameOrigin }));
+  // Phase 2: analysts own connections (keys encrypted with CONNECTIONS_SECRET). Internal addresses are only
+  // reachable when developing locally, or when ALLOW_PRIVATE_CONNECTIONS=1 is set on purpose.
+  const allowInternal = process.env.ALLOW_PRIVATE_CONNECTIONS === "1" || process.env.NODE_ENV !== "production";
+  const conns = require("./connections")({ SB, KEY: SECRET, SECRET: process.env.CONNECTIONS_SECRET || "", sameOrigin: auth.sameOrigin, allowInternal });
+  if (!conns.enabled) console.warn("Note: CONNECTIONS_SECRET is missing or shorter than 32 characters - analysts cannot add their own connections.");
+  app.use("/api/connections", conns.api);
+  app.use("/c/:id", conns.proxy);
+  app.use("/api", require("./api")({ SB, KEY: SECRET, canUsePg: s => auth.canUsePg(s), sameOrigin: auth.sameOrigin, connections: conns.enabled }));
   if (!PG_ALLOWED.length) console.warn("Note: PG_ALLOWED_EMAILS is empty - nobody can read the shared database through /pg.");
 } else if (APP_PASSWORD) {
   // One shared password (setups without Supabase)

@@ -1,5 +1,5 @@
 /* ============ UI ============ */
-const S={step:0,sources:[],sel:[],cols:{},flt:{},limit:50,raw:{},err:{},tf:{trim:1,proper:1,date:1,dateFmt:"mdy",dedupe:1,fill:1,fillText:"N/A",fillNumber:""},maps:{},join:"inner",saved:[],view:"flow",tab:"postgrest",done:0,pendingFile:null,busy:0};
+const S={step:0,sources:[],sel:[],cols:{},flt:{},limit:50,raw:{},err:{},tf:{trim:1,proper:1,date:1,dateFmt:"mdy",dedupe:1,fill:1,fillText:"N/A",fillNumber:""},maps:{},join:"inner",saved:[],view:"flow",tab:"postgrest",done:0,pendingFile:null,busy:0,conns:[]};
 const TF0={trim:1,proper:1,date:1,dateFmt:"mdy",dedupe:1,fill:1,fillText:"N/A",fillNumber:""};
 const STEPS=["Sources","Request","Preview","Mapping","Cleaning","Integration","Export"];
 const $=s=>document.querySelector(s),sr=id=>S.sources.find(x=>x.id==id),v=id=>{const e=$("#"+id);return e?e.value.trim():""};
@@ -26,7 +26,7 @@ async function init(){
  if(location.protocol.startsWith("http")){try{const r=await fetch("/api/me");const j=r.ok?await r.json():{};if(j.email){API.me=j;API.on=true}}catch(e){}}
  if(API.on){
   document.querySelector("header").insertAdjacentHTML("beforeend",`<span class="me"><span class="hint" style="margin:0">${esc(API.me.email)}</span> <a class="btn g s" href="/logout">Sign out</a></span>`);
-  try{const[src,cf]=await Promise.all([API.call("GET","/sources"),API.call("GET","/configs")]);S.sources=src;S.saved=cf.map(fromServerCfg)}
+  try{const[src,cf,cn]=await Promise.all([API.call("GET","/sources"),API.call("GET","/configs"),API.me.connections?API.call("GET","/connections"):[]]);S.sources=src;S.saved=cf.map(fromServerCfg);S.conns=cn}
   catch(e){toast("Could not load your saved work: "+e.message,8000)}
  }else{
   S.sources=LS.get("retrivio_sources",[]);S.saved=LS.get("retrivio_saved",[]);
@@ -38,20 +38,46 @@ async function init(){
 const localWork=()=>{if(!API.on||S.hideImport||LS.get("retrivio_imported_"+API.me.email,0))return null;
  const s=LS.get("retrivio_sources",[]).filter(x=>!/^file_sample_/.test(x.id)),c=LS.get("retrivio_saved",[]);return s.length||c.length?{s,c}:null};
 async function importLocal(){const w=localWork();if(!w)return;const map={};let nc=0;S.busy=1;draw();
- try{for(const s of w.s){const n=await addSource({name:s.name,type:s.type,cfg:s.cfg,cols:s.cols,rows:s.rows});map[s.id]=n.id}
+ let skipped=0;
+ try{for(const s of w.s){try{let cfg=s.cfg||{};
+   /* external PostgREST/REST: becomes a secure connection, so keys are never stored as plain text */
+   const url=s.type=="postgrest"?cfg.base:s.type=="rest"?cfg.url:null;
+   if(viaConn()&&url&&!String(url).startsWith(location.origin)){const{conn}=await newConn(s.type,url,cfg.headers);
+    cfg=s.type=="postgrest"?{base:connUrl(conn.id),table:cfg.table,conn:conn.id}:{url:connUrl(conn.id),path:cfg.path,conn:conn.id}}
+   const n=await addSource({name:s.name,type:s.type,cfg,cols:s.cols,rows:s.rows});map[s.id]=n.id}
+  catch(e){skipped++}}
+  if(skipped)toast(`${skipped} source(s) could not be moved (for example, a localhost address the server can't reach).`,8000);
   for(const c of w.c){if(!(c.sel||[]).length||c.sel.some(id=>!map[id]))continue;
    const{n,at,...rest}=c,body={...rest,sel:c.sel.map(id=>map[id]),cols:rekey(c.cols,map),maps:rekey(c.maps,map),flt:rekey(c.flt,map)};
    body.sources=body.sel.map(id=>snapshot(sr(id)));S.saved.push(fromServerCfg(await API.call("POST","/configs",{name:n||"Imported configuration",body})));nc++}
-  LS.set("retrivio_imported_"+API.me.email,1);toast(`Moved ${w.s.length} source(s) and ${nc} configuration(s) into your account.`)}
+  LS.set("retrivio_imported_"+API.me.email,1);toast(`Moved ${w.s.length-skipped} source(s) and ${nc} configuration(s) into your account.`)}
  catch(e){toast("Import stopped: "+e.message,8000)}
  S.busy=0;draw()}
 /* Served by the Express server: use its same-origin /pg proxy. Opened as a file: talk to PostgREST directly. */
 const PG_DEFAULT=location.protocol.startsWith("http")?location.origin+"/pg":"http://localhost:3000";
 const TYPE={postgrest:"PostgREST",rest:"REST API",file:"File"};
+/* ---------- Own connections (Phase 2): the server keeps the URL + encrypted keys and makes the requests ---------- */
+const viaConn=()=>API.on&&API.me.connections;
+const connUrl=id=>location.origin+"/c/"+id;
+const connOf=s=>s&&s.cfg&&s.cfg.conn?S.conns.find(c=>c.id==s.cfg.conn):null;
+const shown=(s,u)=>{const c=connOf(s);return c?String(u).replace(connUrl(c.id),c.base_url.replace(/\/+$/,"")):u};
+async function newConn(kind,url,headers){
+ const h=headers&&Object.keys(headers).length?headers:{};
+ const same=!Object.keys(h).length&&S.conns.find(c=>c.kind==kind&&c.base_url.replace(/\/+$/,"")==url.replace(/\/+$/,"")&&!c.header_names.length);
+ if(same)return{conn:same,isNew:false};
+ let host=url;try{host=new URL(url).host}catch(e){}
+ const conn=await API.call("POST","/connections",{name:host,kind,base_url:url,headers:h});S.conns.push(conn);return{conn,isNew:true}}
+async function dropConn(id){try{await API.call("DELETE","/connections/"+id)}catch(e){}S.conns=S.conns.filter(c=>c.id!=id)}
+async function rmConn(id){const using=S.sources.filter(s=>s.cfg&&s.cfg.conn==id);
+ if(S.confirmRm!=id){S.confirmRm=id;return draw()}S.confirmRm=null;
+ await busy(async()=>{try{for(const s of using)await API.call("DELETE","/sources/"+s.id);await API.call("DELETE","/connections/"+id);
+  S.conns=S.conns.filter(c=>c.id!=id);S.sources=S.sources.filter(s=>!(s.cfg&&s.cfg.conn==id));S.sel=S.sel.filter(sr);S.raw={};toast("Connection removed")}catch(e){toast("Could not remove: "+e.message)}})}
+function connCard(){if(!viaConn()||!S.conns.length)return "";
+ return `<div class="card"><h3>Your connections</h3><p class="hint">Keys are encrypted on the server. Only you can use these; teammates add their own.</p>${S.conns.map(c=>{const n=S.sources.filter(s=>s.cfg&&s.cfg.conn==c.id).length;return `<div class="row" style="justify-content:space-between;border-top:1px solid var(--bd);padding-top:8px"><div style="min-width:0"><b>${esc(c.name)}</b> <span class="tag">${TYPE[c.kind]}</span>${c.header_names.map(h=>`<span class="tag ok">🔒 ${esc(h)}</span>`).join("")}<div class="hint" style="margin:0;word-break:break-all">${esc(c.base_url)} · ${n} source(s)</div></div><button class="btn g s" onclick="rmConn(${js(c.id)})" ${S.busy?"disabled":""}>${S.confirmRm==c.id?`Click again: remove${n?" + "+n+" source(s)":""}`:"Remove"}</button></div>`}).join("")}</div>`}
 const tf=id=>Core.transform(S.raw[id],S.tf);
 const got=()=>S.sel.length>=2&&S.sel.every(i=>S.raw[i]);
 const colsOk=()=>S.sel.every(x=>S.cols[x]&&S.cols[x].length);
-const reqOf=id=>{const s=sr(id);return s.type=="postgrest"?"GET "+Core.adapters.postgrest.url(s,S.cols[id],S.flt[id],S.limit):s.type=="rest"?"GET "+Core.adapters.rest.buildUrl(s.cfg)+"   (filtered inside Retrivio)":"File: "+s.name+"   (read in the browser)"};
+const reqOf=id=>{const s=sr(id),via=connOf(s)?"   (via your secure connection)":"";return s.type=="postgrest"?"GET "+shown(s,Core.adapters.postgrest.url(s,S.cols[id],S.flt[id],S.limit))+via:s.type=="rest"?"GET "+shown(s,Core.adapters.rest.buildUrl(s.cfg))+"   (filtered inside Retrivio)"+via:"File: "+s.name+"   (read in the browser)"};
 const SHOW=200;/* rows drawn per table; downloads and joins always use every row */
 function tbl(rows,cols,fx){const all=rows||[];cols=cols||Object.keys(all[0]||{});if(!all.length)return `<p class="hint">No rows.</p>`;rows=all.slice(0,SHOW);return `${all.length>SHOW?`<p class="hint">Showing the first ${SHOW} of ${all.length} rows. Downloads include all rows.</p>`:""}<div class="ov"><table><tr>${cols.map(c=>`<th>${esc(c)}</th>`).join("")}</tr>${rows.map((r,i)=>`<tr>${cols.map(c=>r[c]==null||r[c]===""?`<td class="nl">null</td>`:`<td class="${fx&&fx(i,c,r[c])?"fx":""}">${esc(typeof r[c]=="object"?JSON.stringify(r[c]):r[c])}</td>`).join("")}</tr>`).join("")}</table></div>`}
 const canGo=i=>i==0||(S.sel.length>=2&&(i==1||(colsOk()&&(i==2||got()))));
@@ -66,15 +92,15 @@ function chrome(){$("#sv").textContent=S.view=="saved"?"← Back to workflow":`�
 /* ---------- Step 1: sources ---------- */
 function addForm(){const T=S.tab,tabs=Object.keys(TYPE).map(k=>`<button class="${T==k?"on":""}" onclick="S.tab='${k}';draw()">${TYPE[k]}</button>`).join("");
  const pgOff=API.on&&!API.me.pgAllowed;
- const f={postgrest:`<p class="hint">Enter your PostgREST base URL. Retrivio reads its OpenAPI description and lists every exposed table.</p>${pgOff?`<p class="hint" style="color:#a15c00">Your account can't use this server's shared database. Enter your own PostgREST URL, or ask the admin to add your email.</p>`:""}<div class="row"><input id="pu" type="text" value="${esc(pgOff?"":PG_DEFAULT)}" placeholder="https://your-project.supabase.co/rest/v1"><button class="btn" onclick="addPg()" ${S.busy?"disabled":""}>${S.busy?"Connecting…":"Connect &amp; discover tables"}</button></div><div class="row"><input id="ph" type="text" placeholder='Headers JSON, e.g. {"Authorization":"Bearer <JWT>"} (optional)'></div>`,
- rest:`<p class="hint">Any REST endpoint that returns JSON records.</p><div class="row"><input id="ru" type="text" placeholder="https://api.example.com/records"><input id="rn" type="text" placeholder="Name"></div><div class="row"><input id="rp" type="text" placeholder="Array path, e.g. data.items (optional)"><input id="rh" type="text" placeholder='Headers JSON, e.g. {"Authorization":"Bearer …"} (optional)'></div><button class="btn" onclick="addRest()" ${S.busy?"disabled":""}>${S.busy?"Testing…":"Test &amp; add"}</button>`,
+ const f={postgrest:`<p class="hint">Enter your PostgREST base URL. Retrivio reads its OpenAPI description and lists every exposed table.</p>${pgOff?`<p class="hint" style="color:#a15c00">Your account can't use this server's shared database. Enter your own PostgREST URL, or ask the admin to add your email.</p>`:""}<div class="row"><input id="pu" type="text" value="${esc(pgOff?"":PG_DEFAULT)}" placeholder="https://your-project.supabase.co/rest/v1"><button class="btn" onclick="addPg()" ${S.busy?"disabled":""}>${S.busy?"Connecting…":"Connect &amp; discover tables"}</button></div><div class="row"><input id="ph" type="text" placeholder='Headers JSON, e.g. {"apikey":"…"} or {"Authorization":"Bearer <JWT>"} (optional)'></div>${viaConn()?`<p class="hint">🔒 Your own URL and keys are saved as a secure connection: keys are encrypted on the server and never stored in your browser.</p>`:""}`,
+ rest:`<p class="hint">Any REST endpoint that returns JSON records.</p><div class="row"><input id="ru" type="text" placeholder="https://api.example.com/records"><input id="rn" type="text" placeholder="Name"></div><div class="row"><input id="rp" type="text" placeholder="Array path, e.g. data.items (optional)"><input id="rh" type="text" placeholder='Headers JSON, e.g. {"Authorization":"Bearer …"} (optional)'></div>${viaConn()?`<p class="hint">🔒 Saved as a secure connection: keys are encrypted on the server, and requests go through the server (no CORS problems).</p>`:""}<button class="btn" onclick="addRest()" ${S.busy?"disabled":""}>${S.busy?"Testing…":"Test &amp; add"}</button>`,
  file:`<p class="hint">Upload a CSV, JSON or Excel (.xlsx / .xls) file, or paste CSV/JSON text.</p><div class="row"><input type="file" accept=".csv,.json,.txt,.xlsx,.xls" onchange="readF(this)"><input id="fn" type="text" placeholder="Source name"></div>${S.pendingFile?`<div class="row"><span class="tag ok">Excel loaded: ${esc(S.pendingFile.file)}</span>${S.pendingFile.sheetNames.length>1?`<label class="hint" style="margin:0">Sheet <select id="fs" onchange="pickSheet(this.value)">${S.pendingFile.sheetNames.map(n=>`<option ${n==S.pendingFile.sheetName?"selected":""}>${esc(n)}</option>`).join("")}</select></label>`:""}<span class="tag">${S.pendingFile.rows.length} rows · ${S.pendingFile.cols.length} fields</span><button class="btn g s" onclick="S.pendingFile=null;draw()">Clear</button></div>`:`<textarea id="ft" rows="4" style="width:100%;font:12.5px ui-monospace,monospace" placeholder="Paste CSV or JSON"></textarea>`}<div class="row"><button class="btn" onclick="addFile()">Add source</button></div>`}[T];
  return `<div class="card"><h3>Add a data source</h3><div class="tabs">${tabs}</div>${f}</div>`}
 function p0(){const w=localWork();return `<h1>Select data sources</h1><p class="lead">Connect your own sources, then pick two or more to combine.</p>
 ${w?`<div class="card"><b>Saved in this browser</b><p class="hint">${w.s.length} source(s) and ${w.c.length} configuration(s) from before accounts are still in this browser. Move them into your account so they're available on any computer.</p><div class="row"><button class="btn" onclick="importLocal()" ${S.busy?"disabled":""}>${S.busy?"Moving…":"Move to my account"}</button><button class="btn g" onclick="S.hideImport=1;draw()">Not now</button></div></div>`:""}
-${S.sources.length?`<div class="grid">${S.sources.map(s=>`<div class="src ${S.sel.includes(s.id)?"sel":""}" onclick="pick(${js(s.id)})"><div class="ck">${S.sel.includes(s.id)?(S.sel.indexOf(s.id)+1):""}</div><b>${esc(s.name)}</b><div class="hint" style="margin:2px 0 8px;word-break:break-all">${esc(s.type=="postgrest"?s.cfg.base:s.type=="rest"?s.cfg.url:"Uploaded file")}</div><span class="tag ok">${TYPE[s.type]}</span><span class="tag">${s.cols.length} fields</span>${s.rows?`<span class="tag">${s.rows.length} rows</span>`:""}<button class="btn g s" onclick="event.stopPropagation();rm(${js(s.id)})">Remove</button></div>`).join("")}</div>
+${S.sources.length?`<div class="grid">${S.sources.map(s=>`<div class="src ${S.sel.includes(s.id)?"sel":""}" onclick="pick(${js(s.id)})"><div class="ck">${S.sel.includes(s.id)?(S.sel.indexOf(s.id)+1):""}</div><b>${esc(s.name)}</b><div class="hint" style="margin:2px 0 8px;word-break:break-all">${esc(s.type=="postgrest"?shown(s,s.cfg.base):s.type=="rest"?shown(s,s.cfg.url):"Uploaded file")}${connOf(s)?" 🔒":""}</div><span class="tag ok">${TYPE[s.type]}</span><span class="tag">${s.cols.length} fields</span>${s.rows?`<span class="tag">${s.rows.length} rows</span>`:""}<button class="btn g s" onclick="event.stopPropagation();rm(${js(s.id)})">Remove</button></div>`).join("")}</div>
 ${S.sel.length?`<p class="hint" style="margin-top:10px">Selection order matters: source #1 is the base table, every other source is joined onto it.</p>`:""}`:`<div class="empty">No data sources yet. Connect your PostgREST database, a REST API, or upload a file below.</div>`}
-<div style="height:14px"></div>${addForm()}`}
+<div style="height:14px"></div>${connCard()}${addForm()}`}
 function pick(id){const i=S.sel.indexOf(id);i>=0?S.sel.splice(i,1):S.sel.push(id);S.sel.forEach(x=>S.cols[x]=S.cols[x]||[...sr(x).cols]);S.raw={};S.err={};draw()}
 async function rm(id){if(API.on){try{await API.call("DELETE","/sources/"+encodeURIComponent(id))}catch(e){return toast("Could not remove: "+e.message)}}
  S.sources=S.sources.filter(x=>x.id!=id);S.sel=S.sel.filter(x=>x!=id);delete S.cols[id];delete S.flt[id];delete S.maps[id];S.raw={};persist();draw()}
@@ -83,9 +109,17 @@ const clr=(...ids)=>ids.forEach(id=>{const e=$("#"+id);if(e)e.value=""});
 const parseHeaders=id=>{const t=v(id);if(!t)return undefined;const h=JSON.parse(t);if(!h||typeof h!="object"||Array.isArray(h))throw Error();return h};
 async function busy(fn){S.busy=1;draw();try{await fn()}finally{S.busy=0;draw()}}
 async function addPg(){const base=v("pu").replace(/\/+$/,"");if(!base)return toast("Enter the PostgREST base URL");let headers;try{headers=parseHeaders("ph")}catch(e){return toast("Headers must be a JSON object")}
- await busy(async()=>{try{const t=await Core.adapters.postgrest.discover(base,headers);let n=0;for(const x of t){if(!S.sources.some(s=>s.type=="postgrest"&&s.cfg.base==base&&s.cfg.table==x.table)){await addSource({id:"pg_"+x.table,name:x.table,type:"postgrest",cfg:{base,table:x.table,headers},cols:x.cols});n++}}toast(`Connected. ${n} new table(s) added`)}catch(e){toast(e.message)}})}
+ await busy(async()=>{let made=null;try{
+  const own=viaConn()&&base!=PG_DEFAULT.replace(/\/+$/,"");
+  if(own)made=await newConn("postgrest",base,headers);
+  const at=own?connUrl(made.conn.id):base,t=await Core.adapters.postgrest.discover(at,own?undefined:headers);made=null;
+  let n=0;for(const x of t){if(!S.sources.some(s=>s.type=="postgrest"&&s.cfg.base==at&&s.cfg.table==x.table)){await addSource({id:"pg_"+x.table,name:x.table,type:"postgrest",cfg:own?{base:at,table:x.table,conn:at.split("/c/")[1]}:{base,table:x.table,headers},cols:x.cols});n++}}
+  clr("ph");toast(`Connected. ${n} new table(s) added`)}
+ catch(e){if(made&&made.isNew)await dropConn(made.conn.id);toast(e.message)}})}
 async function addRest(){const u=v("ru");if(!u)return toast("Enter the endpoint URL");try{new URL(u)}catch(e){return toast("That is not a valid URL")}let h;try{h=parseHeaders("rh")}catch(e){return toast("Headers must be a JSON object")}const name=v("rn"),path=v("rp");
- await busy(async()=>{try{const cfg={url:u,path,headers:h},d=await Core.adapters.rest.discover(cfg);await addSource({id:"rest_"+(name||Date.now()%100000),name:name||new URL(u).pathname.split("/").filter(Boolean).pop()||"rest_source",type:"rest",cfg,cols:d.cols});clr("ru","rn","rp","rh");toast("Source added")}catch(e){toast(e.message)}})}
+ await busy(async()=>{let made=null;try{let cfg={url:u,path,headers:h};
+  if(viaConn()){made=await newConn("rest",u,h);cfg={url:connUrl(made.conn.id),path,conn:made.conn.id}}
+  const d=await Core.adapters.rest.discover(cfg);made=null;await addSource({id:"rest_"+(name||Date.now()%100000),name:name||new URL(u).pathname.split("/").filter(Boolean).pop()||"rest_source",type:"rest",cfg,cols:d.cols});clr("ru","rn","rp","rh");toast("Source added")}catch(e){if(made&&made.isNew)await dropConn(made.conn.id);toast(e.message)}})}
 let excelBuf=null;
 function readF(i){const f=i.files[0];if(!f)return;const isX=/\.xlsx?$/i.test(f.name),r=new FileReader(),nm=f.name.replace(/\.\w+$/,"");
  r.onload=()=>{if(isX){try{excelBuf=r.result;const d=Core.parseExcel(excelBuf);S.pendingFile={file:f.name,...d};draw();if(!v("fn"))$("#fn").value=nm}catch(e){S.pendingFile=null;toast("Could not read Excel file: "+e.message)}}

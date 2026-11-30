@@ -13,5 +13,7 @@ services:
         sync: false
       - key: SUPABASE_SECRET_KEY # Supabase secret key (sb_secret_...), stays on the server
         sync: false
+      - key: CONNECTIONS_SECRET  # long random text that encrypts analysts' connection keys (same value as server/.env; never change it)
+        sync: false
       - key: POSTGREST_HEADERS   # optional secret headers as JSON, e.g. {"apikey":"..."}
         sync: false
