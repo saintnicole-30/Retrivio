@@ -1,5 +1,5 @@
 /* ============ UI ============ */
-const S={step:0,sources:[],sel:[],cols:{},flt:{},limit:50,raw:{},err:{},tf:{trim:1,proper:1,date:1,dateFmt:"mdy",dedupe:1,fill:1,fillText:"N/A",fillNumber:""},maps:{},join:"inner",saved:[],view:"flow",tab:"postgrest",done:0,pendingFile:null,busy:0,conns:[]};
+const S={step:0,sources:[],sel:[],cols:{},flt:{},limit:50,raw:{},err:{},errInfo:{},tf:{trim:1,proper:1,date:1,dateFmt:"mdy",dedupe:1,fill:1,fillText:"N/A",fillNumber:""},maps:{},join:"inner",saved:[],view:"flow",tab:"postgrest",done:0,pendingFile:null,busy:0,conns:[]};
 const TF0={trim:1,proper:1,date:1,dateFmt:"mdy",dedupe:1,fill:1,fillText:"N/A",fillNumber:""};
 const STEPS=["Sources","Request","Preview","Mapping","Cleaning","Integration","Export"];
 const $=s=>document.querySelector(s),sr=id=>S.sources.find(x=>x.id==id),v=id=>{const e=$("#"+id);return e?e.value.trim():""};
@@ -148,16 +148,16 @@ function setF(id,k,x){S.flt[id]=S.flt[id]||{col:sr(id).cols[0],op:"eq",val:""};S
 /* ---------- Step 3: retrieve ---------- */
 /* only: ids to fetch again (e.g. just the failed sources); without it every selected source is fetched fresh */
 async function fetchAll(only){const ids=only&&only.length?only:S.sel;
- if(ids===S.sel){S.raw={};S.err={}}else ids.forEach(id=>{delete S.err[id];delete S.raw[id]});
+ if(ids===S.sel){S.raw={};S.err={};S.errInfo={}}else ids.forEach(id=>{delete S.err[id];delete S.raw[id]});
  S.busy=1;draw();
- await Promise.all(ids.map(async id=>{const s=sr(id);try{await ensureRows(s);S.raw[id]=await Core.adapters[s.type].fetch(s,S.cols[id],S.flt[id],S.limit)}catch(e){S.err[id]=e.message}}));
+ await Promise.all(ids.map(async id=>{const s=sr(id);try{await ensureRows(s);S.raw[id]=await Core.adapters[s.type].fetch(s,S.cols[id],S.flt[id],S.limit)}catch(e){S.err[id]=e.message;S.errInfo[id]=e.detail||""}}));
  S.busy=0;draw();const nf=Object.keys(S.err).length;
  if(nf)toast(nf<S.sel.length?"Some sources failed. The others are ready; use “Retry failed sources only”.":"The sources could not be reached. See details below.");
  else if(only)toast("Retried sources loaded")}
 /* Short network problems are retried automatically by the framework core; tell the analyst while it happens */
 Core.retry.onRetry=({attempt,of})=>toast(`Connection problem, retrying (${attempt}/${of})…`,2500);
 function p2(){return `<h1>Retrieve &amp; preview</h1><p class="lead">Send the requests and inspect the raw data. Quality checks flag what needs cleaning.</p><div class="row"><button class="btn" onclick="fetchAll()" ${S.busy?"disabled":""}>${S.busy?"Retrieving…":got()?"↻ Re-run requests":Object.keys(S.err).length?"↻ Re-run all":"▶ Retrieve data"}</button>${!S.busy&&Object.keys(S.err).length&&Object.keys(S.raw).length?`<button class="btn g" onclick="fetchAll(Object.keys(S.err))">↻ Retry failed sources only (${Object.keys(S.err).length})</button>`:""}</div>
-${S.sel.map(id=>S.err[id]?`<div class="card"><h3>${esc(sr(id).name)}</h3><span class="tag er">Failed</span> <span class="hint">${esc(S.err[id])}</span></div>`:S.raw[id]?(q=>`<div class="card"><div class="row" style="justify-content:space-between"><h3 style="margin:0">${esc(sr(id).name)}</h3><span class="tag ok">${S.raw[id].length} rows retrieved</span></div><div class="row"><span class="tag ${q.n?"wr":"ok"}">${q.n} nulls</span><span class="tag ${q.w?"wr":"ok"}">${q.w} padded text</span><span class="tag ${q.d?"wr":"ok"}">${q.d} non-ISO dates</span><span class="tag ${q.u?"wr":"ok"}">${q.u} duplicates</span></div>${tbl(S.raw[id],S.cols[id])}</div>`)(Core.quality(S.raw[id])):"").join("")}`}
+${S.sel.map(id=>S.err[id]?`<div class="card"><h3>${esc(sr(id).name)}</h3><span class="tag er">Failed</span> <span>${esc(S.err[id])}</span>${S.errInfo[id]?`<details class="hint" style="margin-top:8px"><summary style="cursor:pointer">Technical details</summary><div style="word-break:break-all;margin-top:4px;font:12px ui-monospace,Consolas,monospace">${esc(S.errInfo[id])}</div></details>`:""}</div>`:S.raw[id]?(q=>`<div class="card"><div class="row" style="justify-content:space-between"><h3 style="margin:0">${esc(sr(id).name)}</h3><span class="tag ok">${S.raw[id].length} rows retrieved</span></div><div class="row"><span class="tag ${q.n?"wr":"ok"}">${q.n} nulls</span><span class="tag ${q.w?"wr":"ok"}">${q.w} padded text</span><span class="tag ${q.d?"wr":"ok"}">${q.d} non-ISO dates</span><span class="tag ${q.u?"wr":"ok"}">${q.u} duplicates</span></div>${tbl(S.raw[id],S.cols[id])}</div>`)(Core.quality(S.raw[id])):"").join("")}`}
 
 /* ---------- Step 4: mapping (every extra source maps onto source #1) ---------- */
 const guessKey=(ca,cb)=>{const both=ca.filter(c=>cb.includes(c));return both.find(c=>/(^|_)id$/i.test(c))||both[0]||null};

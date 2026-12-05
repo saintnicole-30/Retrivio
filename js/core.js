@@ -111,23 +111,50 @@ const Core = (() => {
   const TRANSIENT = new Set([408, 429, 502, 503, 504]);
   const pause = ms => new Promise(res => setTimeout(res, ms));
 
+  // Errors carry a short, readable message (what the analyst sees) and the technical detail
+  // (status, address, raw answer) separately in err.detail, for anyone who needs to investigate.
+  const PLAIN = {
+    400: "The data source rejected the request. Check the selected fields and the filter.",
+    401: "The data source needs a valid key. Check the key in Headers JSON.",
+    403: "The data source refused access.",
+    404: "Nothing was found at that address. Check the URL or table name.",
+    408: "The data source took too long to answer.",
+    429: "The data source is receiving too many requests. Try again in a moment.",
+    500: "The data source had an internal error.",
+    502: "The data source could not be reached.",
+    503: "The data source is temporarily unavailable.",
+    504: "The data source took too long to answer.",
+  };
+  function readable(status, txt) {
+    let m = "";
+    try {
+      const j = JSON.parse(txt);
+      m = [j.message || j.msg || j.error_description || (typeof j.error === "string" ? j.error : ""), typeof j.hint === "string" ? j.hint : ""]
+        .filter(Boolean).join(" ");
+    } catch (_) {}
+    m = String(m).trim();
+    if (m.length > 300) m = m.slice(0, 297) + "…";
+    return m || PLAIN[status] || "The data source answered with an error (HTTP " + status + ").";
+  }
+
   async function get(url, headers) {
     for (let attempt = 0; ; attempt++) {
       let r, err, transient;
       try {
         r = await fetch(url, headers ? { headers } : undefined);
       } catch (e) {
-        err = Error("Cannot reach " + url + ". Check your internet connection and that the source is running (and, for direct browser access, that CORS is enabled).");
+        err = Error("Can't reach the data source. Check your internet connection and that the source is running.");
+        err.detail = "No response from " + url + " (network error" + (e && e.message ? ": " + e.message : "") +
+          "). For direct browser access, the source must also allow CORS.";
         transient = true;
       }
       if (r && r.ok) return r.json();
       if (r) {
-        let detail = "";
-        try {
-          const txt = await r.text();
-          if (txt) detail = " - " + txt.slice(0, 180);
-        } catch (_) {}
-        err = Error("HTTP " + r.status + " from " + url + detail);
+        let txt = "";
+        try { txt = await r.text(); } catch (_) {}
+        err = Error(readable(r.status, txt));
+        err.status = r.status;
+        err.detail = "HTTP " + r.status + " from " + url + (txt ? " - " + txt.slice(0, 400) : "");
         transient = TRANSIENT.has(r.status) && r.headers.get("x-retrivio-permanent") !== "1";
       }
       if (!transient || attempt >= retry.delays.length) {
