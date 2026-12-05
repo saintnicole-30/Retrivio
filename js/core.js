@@ -99,22 +99,44 @@ const Core = (() => {
     return u.toString();
   }
 
+  /**
+   * Automatic retry for short network problems. Every adapter's request goes through get(), so all of them
+   * (PostgREST, REST API, and any future adapter) recover from brief outages the same way.
+   * Retried: no connection at all, and HTTP 408/429/502/503/504 (temporary by nature).
+   * Not retried: wrong key (401/403), wrong address (404) and other errors a retry can't fix, or responses the
+   * Retrivio server marks as permanent (blocked address, redirect, too large, timeout after 30 s).
+   * Requests are read-only (GET), so repeating one can never change or duplicate data.
+   */
+  const retry = { delays: [1000, 3000], onRetry: null };
+  const TRANSIENT = new Set([408, 429, 502, 503, 504]);
+  const pause = ms => new Promise(res => setTimeout(res, ms));
+
   async function get(url, headers) {
-    let r;
-    try {
-      r = await fetch(url, headers ? { headers } : undefined);
-    } catch (e) {
-      throw Error("Cannot reach " + url + ". Check if the server is running and CORS is enabled.");
-    }
-    if (!r.ok) {
-      let detail = "";
+    for (let attempt = 0; ; attempt++) {
+      let r, err, transient;
       try {
-        const txt = await r.text();
-        if (txt) detail = " - " + txt.slice(0, 180);
-      } catch (_) {}
-      throw Error("HTTP " + r.status + " from " + url + detail);
+        r = await fetch(url, headers ? { headers } : undefined);
+      } catch (e) {
+        err = Error("Cannot reach " + url + ". Check your internet connection and that the source is running (and, for direct browser access, that CORS is enabled).");
+        transient = true;
+      }
+      if (r && r.ok) return r.json();
+      if (r) {
+        let detail = "";
+        try {
+          const txt = await r.text();
+          if (txt) detail = " - " + txt.slice(0, 180);
+        } catch (_) {}
+        err = Error("HTTP " + r.status + " from " + url + detail);
+        transient = TRANSIENT.has(r.status) && r.headers.get("x-retrivio-permanent") !== "1";
+      }
+      if (!transient || attempt >= retry.delays.length) {
+        if (attempt) err.message += ` (tried ${attempt + 1} times)`;
+        throw err;
+      }
+      if (retry.onRetry) { try { retry.onRetry({ url, attempt: attempt + 1, of: retry.delays.length }); } catch (_) {} }
+      await pause(retry.delays[attempt]);
     }
-    return r.json();
   }
 
   function buildPostgrestFilter(f) {
@@ -407,6 +429,7 @@ const Core = (() => {
     quality,
     join,
     toCSV,
-    clientFilter
+    clientFilter,
+    retry
   };
 })();

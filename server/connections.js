@@ -214,7 +214,9 @@ module.exports = function createConnections({ SB, KEY, SECRET, sameOrigin, allow
         ENOTFOUND: "That address could not be found. Check the URL.",
         ECONNREFUSED: "The data source refused the connection. Is it running and reachable from the internet?",
       }[e.code] || "Could not reach the data source (" + (e.code || e.message) + ").";
-      res.status(502).json({ message: msg });
+      // Errors a retry can't fix are marked, so the app doesn't retry them (a 30 s timeout would take 90 s).
+      if (["EBLOCKED", "EREDIRECT", "ETOOBIG", "ETIMEOUT", "ENOTFOUND", "EURL"].includes(e.code)) res.set("X-Retrivio-Permanent", "1");
+      res.status(e.code === "ETIMEOUT" ? 504 : 502).json({ message: msg });
     }
   }
 

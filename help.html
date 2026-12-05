@@ -91,7 +91,7 @@ a.btn{text-decoration:none;display:inline-block}
 <tr><th>Step</th><th>What to do</th><th>Tips</th></tr>
 <tr><td><b>1 Sources</b></td><td>Click two or more source cards. The number on each card is its order.</td><td>Pick the main table first (e.g. customers), so it becomes source #1.</td></tr>
 <tr><td><b>2 Request</b></td><td>Choose the fields you need, an optional filter (equals, greater than, contains…), and a row limit.</td><td>Fewer fields and a filter means faster results. The box shows the exact request Retrivio will send.</td></tr>
-<tr><td><b>3 Preview</b></td><td>Click <span class="k">Retrieve data</span>.</td><td>The quality tags count empty values, extra spaces, non-standard dates and duplicate rows.</td></tr>
+<tr><td><b>3 Preview</b></td><td>Click <span class="k">Retrieve data</span>.</td><td>The quality tags count empty values, extra spaces, non-standard dates and duplicate rows. Short network problems are retried automatically; if one source still fails, use <span class="k">Retry failed sources only</span>.</td></tr>
 <tr><td><b>4 Mapping</b></td><td>For each extra source, choose the key field on both sides.</td><td>The <b>% match</b> tells you how many rows of source #1 found a partner. A very low % usually means the wrong columns.</td></tr>
 <tr><td><b>5 Cleaning</b></td><td>Turn cleaning options on or off and watch the highlighted cells change.</td><td>See the cleaning list below.</td></tr>
 <tr><td><b>6 Integration</b></td><td>Choose <b>Inner</b> or <b>Left</b> join (see section 5).</td><td>Check “rows with no match” and “rows unused” to spot data problems.</td></tr>
@@ -171,6 +171,8 @@ a.btn{text-decoration:none;display:inline-block}
 <tr><td>“…took longer than 30 seconds” / “larger than 50 MB”</td><td>Too much data in one request.</td><td>Fewer fields, a filter, or a lower row limit.</td></tr>
 <tr><td>“⚠ … date value(s) don't fit …”</td><td>Some dates don't match the chosen format.</td><td>Switch between MM/DD and DD/MM in step 5.</td></tr>
 <tr><td>0% match in step 4</td><td>The chosen key fields don't share values.</td><td>Pick other key fields, and keep <b>Trim whitespace</b> on.</td></tr>
+<tr><td>“Connection problem, retrying (1/2)…”</td><td>A data source or the internet had a short problem.</td><td>Nothing: Retrivio tries again by itself (up to 2 more times).</td></tr>
+<tr><td>“… (tried 3 times)”</td><td>The source was still unreachable after automatic retries.</td><td>Wait a moment, then click <b>Retry failed sources only</b>. The sources that already loaded are kept.</td></tr>
 <tr><td>“Session expired” / sent back to sign-in</td><td>You were signed out.</td><td>Sign in again. Your work is saved in your account.</td></tr>
 <tr><td>Page looks old after an update</td><td>Your browser kept the old version.</td><td>Press <b>Ctrl+Shift+R</b>.</td></tr>
 </table></div>
